@@ -15,7 +15,7 @@
     "android:dev": "tauri android dev --host 127.0.0.1",
     "android:build": "tauri android build --target aarch64 --apk",
     "ios:dev": "tauri ios dev",
-    "ios:build": "tauri ios build"
+    "ios:build": "tauri ios build --no-sign"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
