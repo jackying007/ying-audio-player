@@ -866,3 +866,25 @@ test('cleanup protects only exact declared keys in live songs and pending upload
   await cleanupAudioGarbage(createDb(env.D1), env.R2)
   expect([...bucket.objects.keys()]).toEqual([prefix + '/audio'])
 })
+
+test('batch check preserves order and detects metadata changes and missing objects without sessions', async () => {
+  const f = await folder()
+  await publishHashed(f.id)
+  const item = { ...metadata, hash: hash(fileContents.audio), lyricsHash: hash(fileContents.lyrics) }
+  const check = async (items = [item]) => {
+    const response = await request('/upload/check', 'POST', { folderId: f.id, audios: items })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  expect(await check([item, { ...item, name: 'changed' }, { ...item, filename: 'new.mp3' }])).toEqual([
+    { unchanged: true },
+    { unchanged: false },
+    { unchanged: false }
+  ])
+  const before = db.sqlite.prepare('SELECT count(*) AS n FROM audioUpload').get()
+  expect(await check()).toEqual([{ unchanged: true }])
+  expect(db.sqlite.prepare('SELECT count(*) AS n FROM audioUpload').get()).toEqual(before)
+  bucket.objects.clear()
+  expect(await check()).toEqual([{ unchanged: false }])
+  expect((await request('/upload/check', 'POST', { folderId: f.id, audios: Array(101).fill(item) })).status).toBe(400)
+})

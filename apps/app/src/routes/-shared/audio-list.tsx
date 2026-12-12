@@ -1,6 +1,7 @@
 import { AudioLines, LoaderCircle } from 'lucide-react'
 import { cn } from 'cn'
 import { AudioCover } from './audio-cover'
+import { LoadingBar } from '@/components/ui/loading-bar'
 import { useAudioStore, PlayState, type AudioInfo } from '@/store/audio-store'
 
 function formatDuration(ms: number | null) {
@@ -12,7 +13,15 @@ function formatSize(bytes: number | null) {
   if (bytes == null) return '—'
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)}MB` : `${(bytes / 1024).toFixed(1)}KB`
 }
-export function AudioList({ audios, onPlay }: { audios: AudioInfo[]; onPlay: (audio: AudioInfo) => unknown }) {
+export function AudioList({
+  audios,
+  onPlay,
+  syncingAudioId
+}: {
+  audios: AudioInfo[]
+  onPlay: (audio: AudioInfo) => unknown
+  syncingAudioId?: number
+}) {
   const current = useAudioStore(state => state.currentAudioInfo)
   const playState = useAudioStore(state => state.playState)
   const isLoading = useAudioStore(state => state.isLoading)
@@ -30,7 +39,7 @@ export function AudioList({ audios, onPlay }: { audios: AudioInfo[]; onPlay: (au
         return (
           <div
             key={audio.link}
-            className="border-b hover:bg-muted/50 flex items-center justify-between p-3 pl-0"
+            className="relative border-b hover:bg-muted/50 flex items-center justify-between p-3 pl-0"
             onDoubleClick={() => void onPlay(audio)}
           >
             <div className="flex min-w-0">
@@ -67,6 +76,9 @@ export function AudioList({ audios, onPlay }: { audios: AudioInfo[]; onPlay: (au
               <div>{formatDuration(audio.durationMs)}</div>
               <div>{formatSize(audio.fileSize)}</div>
             </div>
+            {audio.source !== 'network' && syncingAudioId === audio.id && (
+              <LoadingBar label={`正在同步 ${audio.name}`} className="absolute inset-x-0 bottom-0" />
+            )}
           </div>
         )
       })}

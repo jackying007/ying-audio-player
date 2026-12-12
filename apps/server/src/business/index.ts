@@ -12,6 +12,7 @@ import {
   type AudioMetadata,
   createFolderDto,
   createUploadDto,
+  checkUploadsDto,
   updateUploadDto,
   audioListDto,
   audioQueryDto
@@ -100,6 +101,43 @@ api.delete('/folder/:id', zParamId, async c => {
     })
   )
   return c.json({ ok: true })
+})
+
+api.post('/upload/check', zValidator('json', checkUploadsDto), async c => {
+  const { folderId, audios } = c.req.valid('json')
+  const db = c.get('db')
+  if (!(await db.select().from(folderTable).where(eq(folderTable.id, folderId)).get()))
+    throw new HTTPException(404, { message: '文件夹不存在' })
+  const [rows, pending] = await Promise.all([
+    db.select().from(audioTable).where(eq(audioTable.folderId, folderId)),
+    db
+      .select({ filename: audioUploadTable.filename })
+      .from(audioUploadTable)
+      .where(and(eq(audioUploadTable.folderId, folderId), eq(audioUploadTable.committed, 0)))
+  ])
+  const existing = new Map(rows.map(row => [songName(row.filename), row]))
+  const pendingNames = new Set(pending.map(row => songName(row.filename)))
+  const results = []
+  for (const { hash, lyricsHash, ...metadata } of audios) {
+    const row = existing.get(songName(metadata.filename))
+    let unchanged =
+      !!row &&
+      !row.updating &&
+      !pendingNames.has(songName(metadata.filename)) &&
+      row.hash === hash &&
+      row.lyricsHash === lyricsHash &&
+      row.metadata === JSON.stringify(metadata)
+    if (unchanged && row) {
+      for (const kind of fileKinds) {
+        if (hasFile(metadata, kind) && !(await c.env.R2.head(objectKey(row.keyPrefix, kind)))) {
+          unchanged = false
+          break
+        }
+      }
+    }
+    results.push({ unchanged })
+  }
+  return c.json(results)
 })
 
 api.post('/upload', zValidator('json', createUploadDto), async c => {

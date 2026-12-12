@@ -664,6 +664,8 @@ test('a later explicit sync recreates a deleted network folder by name', async (
   fetchHandler = async (url, init) => {
     if (new URL(url).pathname.endsWith('/folder') && init.method === 'POST') return json({ id: 3, name: '音乐' })
     if (new URL(url).pathname.endsWith('/folder/list')) return json([{ id: 3, name: '音乐' }])
+    if (new URL(url).pathname === '/api/upload/check')
+      return json(JSON.parse(String(init.body)).audios.map(() => ({ unchanged: false })))
     if (new URL(url).pathname === '/api/upload') {
       expect(init.method).toBe('POST')
       expect(JSON.parse(String(init.body)).folderId).toBe(3)
@@ -1293,6 +1295,8 @@ test('document URI playback and sync use indexed IDs and preserve the original f
   expect(useAudioStore.getState().currentLrc).toBe('[00:01]歌词')
   fetchHandler = async (url, init) => {
     if (new URL(url).pathname.endsWith('/folder') && init.method === 'POST') return json({ id: 1, name: '音乐' })
+    if (new URL(url).pathname === '/api/upload/check')
+      return json(JSON.parse(String(init.body)).audios.map(() => ({ unchanged: false })))
     if (new URL(url).pathname === '/api/upload') {
       const data = JSON.parse(String(init.body))
       expect(data.filename).toBe('中文 原版.MP3')
@@ -1305,6 +1309,8 @@ test('document URI playback and sync use indexed IDs and preserve the original f
   await syncLocalFolder('1')
   expect(useNetworkAudioStore.getState().syncs['1']).toMatchObject({ skipped: 1, failures: [] })
   expect(localMediaRequests).toEqual([
+    { command: 'plugin:local-audio|read_audio', audioId: 42 },
+    { command: 'plugin:local-audio|read_lyrics', audioId: 42 },
     { command: 'plugin:local-audio|read_audio', audioId: 42 },
     { command: 'plugin:local-audio|read_lyrics', audioId: 42 },
     { command: 'plugin:local-audio|read_audio', audioId: 42 },
@@ -1331,6 +1337,8 @@ test('sync uses current index, excludes local-only fields and continues after mi
   let commits = 0
   fetchHandler = async (url, init) => {
     if (new URL(url).pathname.endsWith('/folder') && init.method === 'POST') return json({ id: 1, name: 'music' })
+    if (new URL(url).pathname === '/api/upload/check')
+      return json(JSON.parse(String(init.body)).audios.map(() => ({ unchanged: false })))
     if (new URL(url).pathname === '/api/upload') {
       const data = JSON.parse(String(init.body))
       expect(data).toMatchObject({ filename: 'song.mp3', name: 'song', title: 'Title', artist: 'Artist' })
@@ -1360,6 +1368,8 @@ test('sync skips unchanged songs and sends only files requested by the server', 
   let plans = 0
   fetchHandler = async (url, init) => {
     if (new URL(url).pathname.endsWith('/folder') && init.method === 'POST') return json({ id: 1, name: 'music' })
+    if (new URL(url).pathname === '/api/upload/check')
+      return json(JSON.parse(String(init.body)).audios.map(() => ({ unchanged: false })))
     if (new URL(url).pathname === '/api/upload') {
       const body = JSON.parse(String(init.body))
       expect(body.hash).toBe(await fileHash(new TextEncoder().encode('music')))
@@ -1405,6 +1415,8 @@ test('sync reads indexed covers separately, hashes them and uploads only when re
   const writes: string[] = []
   fetchHandler = async (url, init) => {
     if (new URL(url).pathname.endsWith('/folder') && init.method === 'POST') return json({ id: 1, name: '音乐' })
+    if (new URL(url).pathname === '/api/upload/check')
+      return json(JSON.parse(String(init.body)).audios.map(() => ({ unchanged: false })))
     if (new URL(url).pathname === '/api/upload') {
       const data = JSON.parse(String(init.body))
       expect(data.coverMime).toBe('image/png')
@@ -1426,7 +1438,14 @@ test('sync reads indexed covers separately, hashes them and uploads only when re
     throw new Error(`Unexpected request: ${url}`)
   }
   await syncLocalFolder('1')
-  expect(coverRequests).toEqual([{ audioId: 1 }, { audioId: 2 }, { audioId: 3 }])
+  expect(coverRequests).toEqual([
+    { audioId: 1 },
+    { audioId: 2 },
+    { audioId: 3 },
+    { audioId: 1 },
+    { audioId: 2 },
+    { audioId: 3 }
+  ])
   expect(writes).toEqual(['http://localhost:8787/api/upload/cover-3/cover?authToken=secret'])
   expect(useNetworkAudioStore.getState().syncs['1']).toMatchObject({ succeeded: 2, skipped: 1, failures: [] })
 })
@@ -1453,6 +1472,8 @@ for (const failure of ['missing', 'error'] as const) {
     let uploads = 0
     fetchHandler = async (url, init) => {
       if (new URL(url).pathname.endsWith('/folder') && init.method === 'POST') return json({ id: 1, name: '音乐' })
+      if (new URL(url).pathname === '/api/upload/check')
+        return json(JSON.parse(String(init.body)).audios.map(() => ({ unchanged: false })))
       if (new URL(url).pathname === '/api/upload') {
         const data = JSON.parse(String(init.body))
         expect(data.coverMime).toBeNull()
@@ -1736,3 +1757,63 @@ test('visible rows reuse a cover request until its hash or connection changes', 
   await getNetworkCover(audio, next)
   expect(calls).toHaveLength(3)
 })
+
+for (const count of [3, 101]) {
+  test(`batch comparison skips ${count} unchanged songs without creating uploads`, async () => {
+    prepareLocalRemoval()
+    useLocalAudioStore.setState({ '1': { audios: Array.from({ length: count }, (_, i) => ({ ...local, id: i + 1 })) } })
+    const batches: number[] = []
+    fetchHandler = async (url, init) => {
+      const path = new URL(url).pathname
+      if (path === '/api/folder') return json({ id: 1, name: 'music' })
+      if (path === '/api/upload/check') {
+        const { audios } = JSON.parse(String(init.body))
+        batches.push(audios.length)
+        expect(useNetworkAudioStore.getState().syncs['1']).toMatchObject({
+          phase: 'checking',
+          currentAudioId: undefined
+        })
+        return json(audios.map(() => ({ unchanged: true })))
+      }
+      if (path === '/api/folder/list' || path === '/api/audio/list') return json([])
+      throw new Error(`Unexpected request: ${url}`)
+    }
+    await syncLocalFolder('1')
+    expect(batches).toEqual(count === 101 ? [100, 1] : [3])
+    expect(useNetworkAudioStore.getState().syncs['1']).toMatchObject({
+      completed: count,
+      skipped: count,
+      succeeded: 0,
+      failures: [],
+      running: false,
+      currentAudioId: undefined,
+      phase: undefined
+    })
+  })
+}
+
+for (const mode of ['failure', 'changed', 'connection'] as const) {
+  test(`batch sync handles ${mode} and clears the current row`, async () => {
+    prepareLocalRemoval()
+    useLocalAudioStore.setState({ '1': { audios: [local] } })
+    let uploads = 0
+    fetchHandler = async url => {
+      const path = new URL(url).pathname
+      if (path === '/api/folder') return json({ id: 1, name: 'music' })
+      if (path === '/api/upload/check') {
+        if (mode === 'failure') return new Response('comparison failed', { status: 500 })
+        if (mode === 'changed') files.set(local.link, new TextEncoder().encode('changed'))
+        if (mode === 'connection') useNetworkSettings.setState({ token: 'changed' })
+        return json([{ unchanged: false }])
+      }
+      if (path === '/api/upload') uploads++
+      return json([])
+    }
+    await syncLocalFolder('1')
+    expect(uploads).toBe(0)
+    const sync = useNetworkAudioStore.getState().syncs['1']
+    expect(sync).toMatchObject({ running: false, currentAudioId: undefined, phase: undefined })
+    if (mode === 'changed') expect(sync.failures[0]).toContain('本地文件已变化')
+    if (mode === 'failure') expect(sync.message).toContain('comparison failed')
+  })
+}

@@ -69,7 +69,8 @@ function LocalDetailPage() {
         <div className="px-3 pb-2 text-sm" aria-live="polite">
           {sync.running ? (
             <p>
-              正在同步 {sync.completed}/{sync.total} 首，成功 {sync.succeeded} 首，跳过 {sync.skipped} 首
+              {sync.phase === 'hashing' ? '正在计算 hash' : sync.phase === 'checking' ? '正在批量比较' : '正在同步'}{' '}
+              {sync.completed}/{sync.total} 首，成功 {sync.succeeded} 首，跳过 {sync.skipped} 首
             </p>
           ) : (
             <p>{sync.message}</p>
@@ -114,7 +115,13 @@ function LocalDetailPage() {
           </ul>
         </details>
       )}
-      {!!audios?.length && <AudioList audios={audios} onPlay={audio => playLocalAudio(audio, folderId)} />}
+      {!!audios?.length && (
+        <AudioList
+          syncingAudioId={sync?.running ? sync.currentAudioId : undefined}
+          audios={audios}
+          onPlay={audio => playLocalAudio(audio, folderId)}
+        />
+      )}
     </div>
   )
 }

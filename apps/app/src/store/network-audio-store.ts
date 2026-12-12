@@ -11,11 +11,13 @@ import {
   updatePlaybackFolder,
   type AudioInfo
 } from './audio-store'
-import { connectionSignal, networkApi, HttpError, type NetworkFolder } from '@/api'
+import { connectionSignal, networkApi, HttpError, type NetworkFolder, type UploadMetadata } from '@/api'
 import { toNetworkAudio } from '@/lib/network-audio'
 
 type Entry = { audios?: AudioInfo[]; loading: boolean; error?: string }
 type SyncState = {
+  currentAudioId?: number
+  phase?: 'hashing' | 'checking' | 'uploading'
   running: boolean
   total: number
   completed: number
@@ -203,39 +205,80 @@ export async function syncLocalFolder(id: string) {
     succeeded: 0,
     skipped: 0,
     failures: [],
+    currentAudioId: undefined,
+    phase: 'hashing',
     message: undefined
   })
   try {
     const remote = await networkApi.createFolder(folder.name, signal)
-    for (const [index, audio] of audios.entries()) {
-      if (signal.aborted) throw new Error('连接配置已变更，同步已停止')
-      const filename = audio.filename ?? audio.name
+    const prepared: { audio: AudioInfo; metadata: UploadMetadata; unchanged?: boolean }[] = []
+    let completed = 0
+    const read = async (audio: AudioInfo) => {
+      if (!audio.filename) throw new Error('歌曲缺少原始文件名，请刷新文件夹后重试')
+      const bytes = await localAudio.readAudio(audio.id)
+      const lyrics = audio.hasLyrics ? await localAudio.readLyrics(audio.id) : undefined
+      const localCover = audio.hasCover ? await localAudio.getCover(audio.id) : null
+      if (audio.hasCover && !localCover) throw new Error('本地封面不存在，请刷新文件夹后重试')
+      const cover = localCover ? new Uint8Array(localCover.data) : undefined
+      const [hash, lyricsHash] = await Promise.all([fileHash(bytes), lyrics ? fileHash(lyrics) : null])
+      signal.throwIfAborted()
+      const metadata: UploadMetadata = {
+        filename: audio.filename,
+        name: audio.name,
+        title: audio.title,
+        artist: audio.artist,
+        durationMs: audio.durationMs,
+        fileSize: audio.fileSize,
+        hasLyrics: audio.hasLyrics,
+        coverMime: localCover?.mime ?? null,
+        hash,
+        lyricsHash
+      }
+      return { bytes, lyrics, cover, metadata }
+    }
+    const fatal = (error: unknown) =>
+      signal.aborted || (error instanceof HttpError && (error.status === 401 || error.status === 503))
+    for (const audio of audios) {
+      signal.throwIfAborted()
+      updateSync(id, { currentAudioId: audio.id, phase: 'hashing' })
       try {
-        // Read before opening an upload, so missing local files leave no pending upload.
-        if (!audio.filename) throw new Error('歌曲缺少原始文件名，请刷新文件夹后重试')
-        const bytes = await localAudio.readAudio(audio.id)
-        const lyrics = audio.hasLyrics ? await localAudio.readLyrics(audio.id) : undefined
-        const localCover = audio.hasCover ? await localAudio.getCover(audio.id) : null
-        if (audio.hasCover && !localCover) throw new Error('本地封面不存在，请刷新文件夹后重试')
-        const cover = localCover ? new Uint8Array(localCover.data) : undefined
-        const [hash, lyricsHash] = await Promise.all([fileHash(bytes), lyrics ? fileHash(lyrics) : null])
-        signal.throwIfAborted()
-        const upload = await networkApi.createUpload(
-          remote.id,
-          {
-            filename,
-            name: audio.name,
-            title: audio.title,
-            artist: audio.artist,
-            durationMs: audio.durationMs,
-            fileSize: audio.fileSize,
-            hasLyrics: audio.hasLyrics,
-            coverMime: localCover?.mime ?? null,
-            hash,
-            lyricsHash
-          },
-          signal
-        )
+        const { metadata } = await read(audio)
+        prepared.push({ audio, metadata })
+      } catch (error) {
+        if (fatal(error)) throw error
+        failures.push(`${audio.filename ?? audio.name}：${String(error)}`)
+        completed++
+      }
+      updateSync(id, { currentAudioId: undefined, completed, failures: [...failures] })
+    }
+    updateSync(id, { phase: 'checking', currentAudioId: undefined })
+    for (let offset = 0; offset < prepared.length; offset += 100) {
+      signal.throwIfAborted()
+      const batch = prepared.slice(offset, offset + 100)
+      const results = await networkApi.checkUploads(
+        remote.id,
+        batch.map(item => item.metadata),
+        signal
+      )
+      signal.throwIfAborted()
+      if (results.length !== batch.length) throw new Error('服务端返回的比较结果数量不符')
+      batch.forEach((item, index) => {
+        item.unchanged = results[index].unchanged
+      })
+    }
+    for (const { audio, metadata, unchanged } of prepared) {
+      signal.throwIfAborted()
+      const filename = audio.filename ?? audio.name
+      if (unchanged) {
+        skipped++
+        updateSync(id, { completed: ++completed, skipped })
+        continue
+      }
+      updateSync(id, { phase: 'uploading', currentAudioId: audio.id })
+      try {
+        const { bytes, lyrics, cover, metadata: current } = await read(audio)
+        if (JSON.stringify(current) !== JSON.stringify(metadata)) throw new Error('本地文件已变化，请重新同步')
+        const upload = await networkApi.createUpload(remote.id, metadata, signal)
         if (upload.unchanged) {
           skipped++
         } else {
@@ -255,7 +298,7 @@ export async function syncLocalFolder(id: string) {
           throw error
         failures.push(`${filename}：${String(error)}`)
       }
-      updateSync(id, { completed: index + 1, succeeded, skipped, failures: [...failures] })
+      updateSync(id, { currentAudioId: undefined, completed: ++completed, succeeded, skipped, failures: [...failures] })
     }
     await loadNetworkFolders()
     await loadNetworkAudios(String(remote.id))
@@ -263,6 +306,13 @@ export async function syncLocalFolder(id: string) {
   } catch (error) {
     updateSync(id, { message: String(error) })
   } finally {
-    updateSync(id, { running: false, succeeded, skipped, failures: [...failures] })
+    updateSync(id, {
+      running: false,
+      currentAudioId: undefined,
+      phase: undefined,
+      succeeded,
+      skipped,
+      failures: [...failures]
+    })
   }
 }

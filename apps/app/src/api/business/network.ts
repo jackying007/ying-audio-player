@@ -25,6 +25,9 @@ export default function (http: HttpRequest) {
     createUpload(folderId: number, data: UploadMetadata, signal?: AbortSignal) {
       return http.post<UploadPlan>('/upload', { data: { ...data, folderId }, signal })
     },
+    checkUploads(folderId: number, audios: UploadMetadata[], signal?: AbortSignal) {
+      return http.post<import('../types').UploadCheckResult[]>('/upload/check', { data: { folderId, audios }, signal })
+    },
     uploadFile(id: string, kind: FileKind, body: Blob, signal?: AbortSignal) {
       return http.put<NetworkMutationResult>(`/upload/${encodeURIComponent(id)}/${kind}`, { body, signal })
     },

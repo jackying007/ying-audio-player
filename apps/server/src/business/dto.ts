@@ -36,6 +36,17 @@ export const createUploadDto = audioMetadata
   .extend({ folderId: z.number().int().positive(), hash: fileHash, lyricsHash: fileHash.nullable() })
   .refine(value => value.hasLyrics === (value.lyricsHash !== null), '歌词 hash 与歌词声明不一致')
 export const updateUploadDto = stringIdDto.extend({ kind: fileKind })
+export const checkUploadsDto = z.object({
+  folderId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  audios: z
+    .array(
+      audioMetadata
+        .extend({ hash: fileHash, lyricsHash: fileHash.nullable() })
+        .refine(value => value.hasLyrics === (value.lyricsHash !== null), '歌词 hash 与歌词声明不一致')
+    )
+    .min(1)
+    .max(100)
+})
 
 export const audioListDto = z.object({ folderId: z.coerce.number().int().positive() })
 export const audioQueryDto = z.object({

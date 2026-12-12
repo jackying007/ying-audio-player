@@ -105,6 +105,8 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - 本地和网络共用暂停、上一首/下一首、顺序/随机/单曲循环、进度、音量及歌词。WebView 后端使用请求序号防竞态并回收 Blob URL，原生平台由 Rust 维护队列和会话版本并忽略已取消的媒体加载；覆盖当前歌曲后同步更新当前条目及队列 hash。
 - 地址和密钥保存在 localStorage 的 `ying-audio-player-network`；音量和模式保存在 `ying-audio-player-settings`。修改连接配置时终止旧网络请求、停止网络播放并释放网络缓存，本地播放不受影响。
 
+- 同步先计算 hash，再通过 `POST /api/upload/check` 每批最多 100 首批量比较 hash、元数据、未完成上传和 R2 文件存在状态；只对需要更新的歌曲创建上传会话。上传前重新读取并校验文件未变化，批量比较失败终止同步。计算 hash 和上传时在当前歌曲行底部显示加载条。
+
 ## 服务端数据与接口
 
 - API 基础路径为 `/api`：`GET /folder/list`、`POST /folder`、`DELETE /folder/:id`、`GET /audio/list?folderId=<id>`、`POST /upload`、`PUT /upload/:id/{audio,lyrics,cover}`、`POST /upload/:id/commit`、`GET /audio/:id?kind=<audio|lyrics|cover>`。文件夹删除幂等返回 `{ ok: true }`，D1 原子登记全部资源清理并删除文件夹、歌曲及上传记录，随后立即后台尝试清理 R2；失败保留队列，由每小时任务重试。
