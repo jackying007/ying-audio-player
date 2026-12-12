@@ -1,6 +1,8 @@
-import { useEffect } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { RefreshCw, Upload } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
+import { confirm } from '@tauri-apps/plugin-dialog'
+import { LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { toast } from 'sonner'
 import { cn } from 'cn'
 import { PageLoading } from '@/components/page-loading'
 import { AudioList } from '@/routes/-shared/audio-list'
@@ -9,16 +11,26 @@ import { useNetworkSettings } from '@/store/network-settings'
 import { Button } from '@/components/ui/button'
 import { useAudioStore } from '@/store/audio-store'
 import { useAppStore } from '@/store/app-store'
-import { loadFolderAudios, refreshFolder, playLocalAudio, useLocalAudioStore } from '@/store/local-audio-store'
+import {
+  loadFolderAudios,
+  refreshFolder,
+  playLocalAudio,
+  removeLocalFolder,
+  useLocalAudioStore
+} from '@/store/local-audio-store'
 
 export const Route = createFileRoute('/local/$folderId')({ component: LocalDetailPage })
 
 function LocalDetailPage() {
   const { folderId } = Route.useParams()
+  const navigate = Route.useNavigate()
+  const router = useRouter()
   const playbackError = useAudioStore(state => state.error)
   const folder = useAppStore(state => state.localFolderList.find(item => String(item.id) === folderId))
   const entry = useLocalAudioStore(state => state[folderId])
   const removing = useAppStore(state => state.removingFolderIds.includes(Number(folderId)))
+  const busy = useAppStore(state => state.loading || state.importing)
+  const [confirming, setConfirming] = useState(false)
   const sync = useNetworkAudioStore(state => state.syncs[folderId])
   const configured = useNetworkSettings(state => !!state.serverUrl && !!state.token)
 
@@ -26,16 +38,35 @@ function LocalDetailPage() {
     void loadFolderAudios(folderId)
   }, [folderId])
 
+  async function handleRemove() {
+    if (!folder || confirming || busy || removing || entry?.refreshing || sync?.running) return
+    setConfirming(true)
+    try {
+      const accepted = await confirm(
+        `确定移除文件夹“${folder.name}”？仅移除导入记录和歌曲索引，磁盘原文件及已同步的云端歌曲会保留，可随时重新导入。`,
+        { title: '删除本地文件夹', kind: 'warning', okLabel: '移除', cancelLabel: '取消' }
+      )
+      if (!accepted || !(await removeLocalFolder(folder.id))) return
+      if (router.state.location.pathname === `/local/${folder.id}`) {
+        await navigate({ to: '/local', replace: true })
+      }
+    } catch (error) {
+      toast.error(`移除失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setConfirming(false)
+    }
+  }
+
   if (!entry || (entry.loading && !entry.audios)) return <PageLoading />
   const audios = entry.audios
   return (
     <div className="h-full flex flex-col">
-      <div className="p-3 flex items-center justify-between gap-4">
+      <div className="p-3 flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold truncate">{folder?.name ?? '本地音乐'}</h1>
           <p className="text-sm text-muted-foreground">{audios?.length ?? 0} 首歌曲 · 手动刷新更新列表</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -63,6 +94,17 @@ function LocalDetailPage() {
               </Link>
             </Button>
           )}
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            title="移除导入记录，保留原文件"
+            disabled={!folder || busy || removing || entry.refreshing || sync?.running || confirming}
+            onClick={() => void handleRemove()}
+          >
+            {removing ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+            删除
+          </Button>
         </div>
       </div>
       {sync && (
