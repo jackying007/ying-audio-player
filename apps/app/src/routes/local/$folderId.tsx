@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
+import { isTauri } from '@tauri-apps/api/core'
 import { confirm } from '@tauri-apps/plugin-dialog'
-import { LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { FolderOpen, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { PageLoading } from '@/components/page-loading'
-import { AudioList } from '@/routes/-shared/audio-list'
+import { AudioList, type AudioMenuTarget } from '@/routes/-shared/audio-list'
+import { isMobile } from '@/lib/platform'
 import { syncLocalFolder, useNetworkAudioStore } from '@/store/network-audio-store'
 import { useNetworkSettings } from '@/store/network-settings'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useAudioStore } from '@/store/audio-store'
 import { useAppStore } from '@/store/app-store'
 import {
@@ -31,6 +35,7 @@ function LocalDetailPage() {
   const removing = useAppStore(state => state.removingFolderIds.includes(Number(folderId)))
   const busy = useAppStore(state => state.loading || state.importing)
   const [confirming, setConfirming] = useState(false)
+  const [menuTarget, setMenuTarget] = useState<AudioMenuTarget>()
   const sync = useNetworkAudioStore(state => state.syncs[folderId])
   const configured = useNetworkSettings(state => !!state.serverUrl && !!state.token)
 
@@ -162,8 +167,45 @@ function LocalDetailPage() {
           syncingAudioId={sync?.running ? sync.currentAudioId : undefined}
           audios={audios}
           onPlay={audio => playLocalAudio(audio, folderId)}
+          onRowContextMenu={isTauri() && !isMobile ? setMenuTarget : undefined}
         />
       )}
+      {menuTarget && audios?.includes(menuTarget.audio) && menuTarget.audio.source !== 'network' && (
+        <AudioLocationMenu target={menuTarget} onClose={() => setMenuTarget(undefined)} />
+      )}
     </div>
+  )
+}
+
+function AudioLocationMenu({ target, onClose }: { target: AudioMenuTarget; onClose: () => void }) {
+  async function reveal() {
+    try {
+      await revealItemInDir(target.audio.link)
+    } catch {
+      toast.error('无法打开文件所在位置，请检查文件是否存在并刷新本地列表')
+    }
+  }
+
+  return (
+    <DropdownMenu open modal={false} onOpenChange={onClose}>
+      <DropdownMenuTrigger
+        disabled
+        aria-label={target.audio.name}
+        className="pointer-events-none fixed size-0 opacity-0"
+        style={{ left: target.x, top: target.y }}
+      />
+      <DropdownMenuContent className="w-max" collisionPadding={8}>
+        <DropdownMenuItem
+          // Prevent Radix from selecting an item on right-button release.
+          onPointerUp={event => {
+            if (event.button === 2) event.preventDefault()
+          }}
+          onSelect={reveal}
+        >
+          <FolderOpen />
+          打开文件所在位置
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

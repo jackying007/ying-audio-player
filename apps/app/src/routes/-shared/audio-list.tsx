@@ -4,6 +4,8 @@ import { AudioCover } from './audio-cover'
 import { LoadingBar } from '@/components/ui/loading-bar'
 import { useAudioStore, PlayState, type AudioInfo } from '@/store/audio-store'
 
+export type AudioMenuTarget = { audio: AudioInfo; x: number; y: number }
+
 function formatDuration(ms: number | null) {
   if (ms == null) return '—'
   const seconds = Math.floor(ms / 1000)
@@ -16,10 +18,12 @@ function formatSize(bytes: number | null) {
 export function AudioList({
   audios,
   onPlay,
+  onRowContextMenu,
   syncingAudioId
 }: {
   audios: AudioInfo[]
   onPlay: (audio: AudioInfo) => unknown
+  onRowContextMenu?: (target: AudioMenuTarget) => void
   syncingAudioId?: number
 }) {
   const current = useAudioStore(state => state.currentAudioInfo)
@@ -40,6 +44,13 @@ export function AudioList({
           <div
             key={audio.link}
             className="relative border-b hover:bg-muted/50 flex items-center justify-between p-3 pl-0"
+            onContextMenu={
+              onRowContextMenu &&
+              (event => {
+                event.preventDefault()
+                onRowContextMenu({ audio, x: event.clientX, y: event.clientY })
+              })
+            }
             onDoubleClick={() => void onPlay(audio)}
           >
             <div className="flex min-w-0">

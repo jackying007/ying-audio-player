@@ -12,11 +12,14 @@ test.each([
   expect(detectPlatform(userAgent, touches)).toEqual({ isIOS, isAndroid, isMobile: isIOS || isAndroid })
 })
 
-test.each(['ios', 'android', 'desktop'])('song activation only binds onDoubleClick: %s', platform => {
-  const result = Bun.spawnSync([process.execPath, 'run', `${import.meta.dir}/fixtures/song-activation.ts`, platform])
-  expect(result.stderr.toString()).toBe('')
-  expect(result.exitCode).toBe(0)
-})
+test.each(['ios', 'android', 'desktop', 'browser'])(
+  'double-click playback and desktop-only local right-click menu: %s',
+  platform => {
+    const result = Bun.spawnSync([process.execPath, 'run', `${import.meta.dir}/fixtures/song-activation.ts`, platform])
+    expect(result.stderr.toString()).toBe('')
+    expect(result.exitCode).toBe(0)
+  }
+)
 
 test('native playback is enabled only in supported Tauri hosts', () => {
   const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
