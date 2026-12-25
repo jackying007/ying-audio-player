@@ -1,9 +1,14 @@
 {
   "identifier": "desktop",
-  "description": "Desktop window controls",
+  "description": "Desktop window controls and local lyric annotation",
   "platforms": ["windows", "linux", "macOS"],
   "windows": ["main"],
   "permissions": [
+    "local-audio:allow-codex-status",
+    "local-audio:allow-codex-login",
+    "local-audio:allow-annotation-target",
+    "local-audio:allow-generate-annotation",
+    "local-audio:allow-save-annotation",
     "core:window:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",

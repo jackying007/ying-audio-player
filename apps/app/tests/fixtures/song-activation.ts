@@ -16,9 +16,12 @@ mock.module('../../src/store/audio-store', () => ({
 }))
 mock.module('../../src/routes/-shared/audio-cover', () => ({ AudioCover: () => null }))
 const reveal = mock(async (_path: string) => {})
-const showError = mock((_message: string) => {})
+const showError = mock((_message: string, _options?: { action?: { onClick: () => void } }) => {})
+const navigate = mock((_options: { to: string; hash: string }) => {})
 mock.module('@tauri-apps/plugin-opener', () => ({ revealItemInDir: reveal }))
-mock.module('sonner', () => ({ toast: { error: showError } }))
+mock.module('sonner', () => ({ toast: { error: showError, loading: mock(), success: mock() } }))
+const annotate = mock(async (_id: number) => '另一首 歌.ps.lrc')
+mock.module('../../src/store/annotation-store', () => ({ annotateSong: annotate, useAnnotationJobs: () => false }))
 
 const { AudioList } = await import('../../src/routes/-shared/audio-list')
 const song = { id: 1, link: 'song', name: '歌曲', durationMs: null, fileSize: null } as AudioInfo
@@ -55,7 +58,7 @@ mock.module('@tanstack/react-router', () => ({
   createFileRoute: () => (options: object) => ({
     options,
     useParams: () => ({ folderId: '1' }),
-    useNavigate: () => {}
+    useNavigate: () => navigate
   }),
   useRouter: () => ({}),
   Link: 'a'
@@ -99,7 +102,16 @@ if (platform === 'desktop') {
   const menuElement = children[children.length - 1]
   assert.ok(menuElement && typeof menuElement.type === 'function')
   const menu = (menuElement.type as (props: unknown) => ReturnType<typeof AudioList>)(menuElement.props)
-  const item = menu.props.children[1].props.children
+  const [item, annotation] = menu.props.children[1].props.children
+  const annotationRelease = Object.assign(new Event('pointerup', { cancelable: true }), { button: 2 })
+  annotation.props.onPointerUp(annotationRelease)
+  assert.ok(annotationRelease.defaultPrevented)
+  assert.equal(annotate.mock.calls.length, 0)
+  await annotation.props.onSelect()
+  assert.deepEqual(
+    annotate.mock.calls.map(([id]) => id),
+    [other.id]
+  )
   const release = Object.assign(new Event('pointerup', { cancelable: true }), { button: 2 })
   item.props.onPointerUp(release)
   assert.ok(release.defaultPrevented)
@@ -110,6 +122,10 @@ if (platform === 'desktop') {
   reveal.mockRejectedValueOnce(new Error('file missing'))
   await item.props.onSelect()
   assert.match(showError.mock.calls[0][0], /刷新本地列表/)
+  annotate.mockRejectedValueOnce('未找到 Codex CLI')
+  await annotation.props.onSelect()
+  showError.mock.calls[1][1]?.action?.onClick()
+  assert.deepEqual(navigate.mock.calls, [[{ to: '/settings', hash: 'codex' }]])
   assert.deepEqual(played, [song])
   rows[2].props.onDoubleClick()
   assert.deepEqual(played, [song, other])

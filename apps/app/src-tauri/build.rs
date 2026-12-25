@@ -12,6 +12,11 @@ fn main() {
                 "pick_folder",
                 "read_audio",
                 "read_lyrics",
+                "codex_status",
+                "codex_login",
+                "annotation_target",
+                "generate_annotation",
+                "save_annotation",
             ]),
         )
         .plugin(

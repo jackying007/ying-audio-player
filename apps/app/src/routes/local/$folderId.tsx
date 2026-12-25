@@ -3,7 +3,7 @@ import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
 import { isTauri } from '@tauri-apps/api/core'
 import { confirm } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { FolderOpen, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { FolderOpen, Languages, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { PageLoading } from '@/components/page-loading'
@@ -11,6 +11,7 @@ import { AudioList, type AudioMenuTarget } from '@/routes/-shared/audio-list'
 import { isMobile } from '@/lib/platform'
 import { syncLocalFolder, useNetworkAudioStore } from '@/store/network-audio-store'
 import { useNetworkSettings } from '@/store/network-settings'
+import { annotateSong, useAnnotationJobs } from '@/store/annotation-store'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useAudioStore } from '@/store/audio-store'
@@ -171,13 +172,42 @@ function LocalDetailPage() {
         />
       )}
       {menuTarget && audios?.includes(menuTarget.audio) && menuTarget.audio.source !== 'network' && (
-        <AudioLocationMenu target={menuTarget} onClose={() => setMenuTarget(undefined)} />
+        <LocalAudioMenu target={menuTarget} onClose={() => setMenuTarget(undefined)} />
       )}
     </div>
   )
 }
 
-function AudioLocationMenu({ target, onClose }: { target: AudioMenuTarget; onClose: () => void }) {
+function LocalAudioMenu({ target, onClose }: { target: AudioMenuTarget; onClose: () => void }) {
+  const { id, name } = target.audio
+  const navigate = Route.useNavigate()
+  const running = useAnnotationJobs(jobs => jobs.has(id))
+
+  async function annotate() {
+    const progress = toast.loading(`正在使用 Codex 标注「${name}」`)
+    try {
+      const filename = await annotateSong(id, file =>
+        confirm(`「${file}」已存在。确认后将使用 Codex 重新生成，成功后覆盖原标注。`, {
+          title: '覆盖标注歌词',
+          kind: 'warning',
+          okLabel: '重新生成',
+          cancelLabel: '取消'
+        })
+      )
+      if (filename) toast.success(`已保存「${filename}」`, { id: progress })
+      else toast.dismiss(progress)
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      toast.error(`标注失败：${message}`, {
+        id: progress,
+        duration: 8000,
+        action: message.includes('Codex')
+          ? { label: '打开设置', onClick: () => void navigate({ to: '/settings', hash: 'codex' }) }
+          : undefined
+      })
+    }
+  }
+
   async function reveal() {
     try {
       await revealItemInDir(target.audio.link)
@@ -204,6 +234,16 @@ function AudioLocationMenu({ target, onClose }: { target: AudioMenuTarget; onClo
         >
           <FolderOpen />
           打开文件所在位置
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={running}
+          onPointerUp={event => {
+            if (event.button === 2) event.preventDefault()
+          }}
+          onSelect={annotate}
+        >
+          {running ? <LoaderCircle className="animate-spin" /> : <Languages />}
+          {running ? '标注中…' : '日语罗马音标注'}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

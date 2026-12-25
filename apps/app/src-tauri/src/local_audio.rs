@@ -12,6 +12,9 @@ use tauri::Manager;
 
 type Result<T> = std::result::Result<T, String>;
 
+#[cfg(desktop)]
+mod annotation;
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile_files;
 
@@ -41,7 +44,17 @@ pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             remove_folder,
             pick_folder,
             read_audio,
-            read_lyrics
+            read_lyrics,
+            #[cfg(desktop)]
+            annotation::codex_status,
+            #[cfg(desktop)]
+            annotation::codex_login,
+            #[cfg(desktop)]
+            annotation::annotation_target,
+            #[cfg(desktop)]
+            annotation::generate_annotation,
+            #[cfg(desktop)]
+            annotation::save_annotation
         ])
         .build()
 }

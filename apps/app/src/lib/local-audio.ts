@@ -17,6 +17,14 @@ export type ScanResult = {
 
 export type LocalAudioInfo = AudioInfo & { filename: string }
 
+export type AnnotationTarget = { filename: string; version: string | null }
+
+export type CodexStatus = {
+  state: 'missing' | 'broken' | 'incompatible' | 'signedOut' | 'ready'
+  version: string | null
+  models: string[]
+}
+
 export type LocalAudioCover = {
   mime: string
   data: number[]
@@ -29,6 +37,13 @@ export const localAudio = {
     new Uint8Array(await invoke<ArrayBuffer | number[]>('plugin:local-audio|read_audio', { audioId })),
   readLyrics: async (audioId: number) =>
     new Uint8Array(await invoke<ArrayBuffer | number[]>('plugin:local-audio|read_lyrics', { audioId })),
+  annotationTarget: (audioId: number) => invoke<AnnotationTarget>('plugin:local-audio|annotation_target', { audioId }),
+  codexStatus: () => invoke<CodexStatus>('plugin:local-audio|codex_status'),
+  codexLogin: () => invoke<void>('plugin:local-audio|codex_login'),
+  generateAnnotation: (audioId: number, version: string | null, model: string | null) =>
+    invoke<{ source: string; content: string }>('plugin:local-audio|generate_annotation', { audioId, version, model }),
+  saveAnnotation: (audioId: number, source: string, content: string, version: string | null) =>
+    invoke<void>('plugin:local-audio|save_annotation', { audioId, source, content, version }),
   listFolders: () => invoke<LocalAudioFolder[]>('plugin:local-audio|list_folders'),
   importFolder: (path: string) => invoke<ScanResult>('plugin:local-audio|import_folder', { path }),
   listAudios: (folderId: number) => invoke<LocalAudioInfo[]>('plugin:local-audio|list_audios', { folderId }),

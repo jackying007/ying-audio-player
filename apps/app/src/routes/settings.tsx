@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { createFileRoute } from '@tanstack/react-router'
+import { isTauri } from '@tauri-apps/api/core'
+import { isMobile } from '@/lib/platform'
+import { CodexSettings } from './-settings/codex-settings'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { normalizeServerUrl, useNetworkSettings } from '@/store/network-settings'
@@ -12,7 +15,7 @@ function SettingsPage() {
   const [serverUrl, setServerUrl] = useState(config.serverUrl)
   const [token, setToken] = useState(config.token)
   return (
-    <div className="p-6">
+    <div className="h-full overflow-y-auto p-6 space-y-6">
       <form
         className="space-y-5"
         onSubmit={event => {
@@ -29,6 +32,7 @@ function SettingsPage() {
           }
         }}
       >
+        <h2 className="font-semibold">音乐服务</h2>
         <div className="space-y-2">
           <label htmlFor="server-url" className="text-sm font-medium">
             服务端地址
@@ -54,8 +58,9 @@ function SettingsPage() {
           />
         </div>
         <p className="text-sm text-muted-foreground">地址和密钥保存在当前设备。密钥需与服务端 API_TOKEN 一致。</p>
-        <Button type="submit">保存设置</Button>
+        <Button type="submit">保存音乐服务设置</Button>
       </form>
+      {isTauri() && !isMobile && <CodexSettings />}
     </div>
   )
 }
