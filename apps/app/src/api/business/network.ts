@@ -40,6 +40,9 @@ export default function (http: HttpRequest) {
     async getLyrics(url: string, signal?: AbortSignal) {
       return http.get(mediaPath(url), { responseType: 'text', signal })
     },
+    async getPsLyrics(url: string, signal: AbortSignal) {
+      return http.get(mediaPath(url), { responseType: 'arrayBuffer', signal })
+    },
     async getCover(url: string, signal?: AbortSignal) {
       return http.get(mediaPath(url), { responseType: 'blob', signal })
     }

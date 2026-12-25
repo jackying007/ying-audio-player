@@ -20,9 +20,9 @@ Bun workspace + Turborepo，包含 Tauri 桌面/Android/iOS 播放器和 Cloudfl
 
 - 服务端 HTTP 请求统一使用 `@jying/http`，业务调用从 `@/api` 导入。当前网络接口全部集中在 `apps/app/src/api/business/network.ts`，统一导出 `networkApi`；新增网络接口继续放在此文件。Windows、macOS、Android 和 iOS 的原生播放是例外，Rust 下载音频、歌词和封面，校验服务端路径、鉴权和 hash，并拒绝重定向。歌曲列表和系统媒体面板共用封面缓存。
 - 沿用现有工厂格式：业务文件默认导出接收 `HttpRequest` 的函数，返回接口方法对象；`api/index.ts` 通过动态导入加载工厂并注入 `http-client.ts` 的共享 `http` 实例。请求与响应类型统一放在 `api/types.ts`。
-- 接口方法按行为命名，如 `listFolders`、`createFolder`、`createUpload`、`commitUpload`；媒体下载使用 `getAudio`、`getLyrics`、`getCover`。
+- 接口方法按行为命名，如 `listFolders`、`createFolder`、`createUpload`、`commitUpload`；媒体下载使用 `getAudio`、`getLyrics`、`getPsLyrics`、`getCover`。
 - 业务方法使用相对 API 路径（如 `/folder/list`）；`http-client.ts` 统一从当前 App 设置读取服务端地址和密钥，拼接服务端地址及 `/api`，通过 `query.authToken` 传递原始密钥鉴权（不带 Bearer 前缀）。收到现有歌曲条目的完整媒体 URL 时，先通过 `mediaPath` 校验属于当前服务端并提取相对路径；共享请求钩子将 URL 已有查询参数合并到 `query`，保留 hash 参数并以当前设置覆盖 `authToken`。
-- JSON 请求体使用库的 `data`，查询参数使用 `query`，二进制上传使用 `body`。媒体方法通过 `responseType` 直接返回音频 `ArrayBuffer`、歌词文本或封面 `Blob`，调用方直接使用解析后的数据。
+- JSON 请求体使用库的 `data`，查询参数使用 `query`，二进制上传使用 `body`。媒体方法通过 `responseType` 直接返回音频 `ArrayBuffer`、原文歌词文本、音标原始 `ArrayBuffer` 或封面 `Blob`，调用方直接使用解析后的数据。
 - 服务端错误统一为文本；`afterError` 使用 `Response.text()` 读取错误消息，空内容使用带状态码的默认提示，构造保留 `status`、`statusText` 的 `HttpError`。业务按需检查 `HttpError.status`。
 - `signal` 仅在调用方实际需要取消请求时添加并透传，如播放、封面加载和同步；`listFolders`、`listAudios` 保持无 `signal` 参数。连接级取消统一由 `http-client.ts` 维护，与调用方信号合并；地址或密钥变化时取消旧连接请求。
 - Store 和组件负责业务编排、状态与缓存，接口路径、请求发送及响应解析集中在 API 层；新增或调整接口时同步更新调用处及相关网络测试，测试中的错误响应也使用文本。
@@ -56,13 +56,19 @@ Tauri 自动启动 Vite 并打开窗口。Vite 固定使用 `http://localhost:14
 
 本地和网络歌曲列表统一双击播放。iOS 和 Android 连续轻点同一首歌两次，桌面端双击歌曲。
 
+### 原文与音标切换
+
+- 桌面和移动端播放本地或网络歌曲时，打开全屏歌词。两份歌词均有可用时间标签时，右上角显示「原文｜音标」。首次使用默认原文，在本机记住选择。只有一份可用时自动显示该份，不改变偏好。两份均不可用时显示「暂无歌词」。
+- 原文取自 `歌.lrc`，音标直接显示 `歌.ps.lrc` 的正文，保留括号、假名、罗马音和译文。各自按文件中的时间标签高亮和跳转，切换时保持播放进度与暂停状态。播放和同步不要求两份歌词内容一致。
+- 升级后对已导入的文件夹手动刷新一次，以发现已有的音标文件。外部增删文件后同样需要刷新。若同时存在 `歌.mp3` 和 `歌.ps.mp3`，`歌.ps.lrc` 归后者作为原文。
+
 ### 桌面端日语罗马音标注
 
 1. 在桌面端「App 设置 → 日语罗马音标注」查看本机 Codex CLI 版本和登录状态。播放器会搜索 PATH，在 Windows 和 macOS 上还会查找 Codex 桌面应用内的 CLI。未找到或版本过旧时，点击「官方安装指南」完成安装或更新，再点「重新检测」。修改 PATH 后可能需要彻底退出并重启播放器。
 2. 已通过 ChatGPT 登录本机 Codex 的用户可直接使用。需要登录时点击「使用 ChatGPT 登录 Codex」，由本机 `codex login` 打开浏览器并管理凭据，播放器通过 `codex login status` 复查。标注无需配置音乐服务。
 3. 「标注模型」可选择 Codex 默认模型、本机模型列表中的型号或自定义模型 ID。列表优先读取本机 Codex 模型缓存，缺失时使用 CLI 内置列表，实际可用性以账号为准。播放器仅将模型选择保存在本机，指定型号后下次通过 `--model` 传给 CLI。
 4. 在 Windows、macOS 或 Linux 右键单首本地歌曲，选择「日语罗马音标注」。已有同名标注时先确认覆盖。播放器在独立临时目录以只读、临时会话模式运行 `codex exec`，通过标准输入发送完整 UTF-8 LRC（含译文和元数据），使用当前 ChatGPT 账号的 Codex 额度。提示词位于 `apps/app/src-tauri/src/local_audio/annotation/prompt.txt`。
-5. AI 直接返回整份歌词，日语汉字优先逐字标注，特殊词整词标注。前端检查时间标签、原文和标注结构后，在原目录另存为 `原名.ps.lrc`。原歌词、播放和同步保持不变。模型可能误判读音或语种。输出截断、校验失败、文件变化或目标与另一首 MP3 的歌词冲突时停止，不自动重试。
+5. AI 直接返回整份歌词，日语汉字优先逐字标注，特殊词整词标注。前端检查时间标签、原文和标注结构后，在原目录另存为 `原名.ps.lrc`。保留原歌词，保存成功后更新本地索引和歌词显示。下次手动同步时上传标注。模型可能误判读音或语种。输出截断、校验失败、文件变化或目标与另一首 MP3 的歌词冲突时停止，不自动重试。
 
 Windows、macOS 和 Linux 桌面应用中，右键单击本地歌曲行，选择「打开文件所在位置」，系统文件管理器会打开所在文件夹并尽量选中该 MP3。按 Esc 或点击菜单外部可关闭菜单。文件移动或删除后请刷新本地列表。
 
@@ -105,23 +111,24 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - 只扫描目录直接子文件中的 MP3，扩展名不区分大小写；不递归。同名 LRC 为歌词，封面取自音频内嵌图片。
 - 本地 SQLite 为**可执行文件同目录**的 `local-audio.sqlite3`，开发时通常在 `apps/app/src-tauri/target/debug`；目录需可写，移动程序或清理构建目录会影响索引。
 - 查询、重复导入和同步都使用已有索引，不隐式扫描；文件增删或标签变化后先手动刷新。刷新事务保留仍存在歌曲的 ID，失败保留旧索引；元数据读取失败仍可入库并显示警告。
-- 同步按文件夹名称精确合并、按「文件夹 + 去掉末尾 .mp3 的文件名」匹配歌曲（扩展名忽略大小写）；同名覆盖，云端独有歌曲保留。上传音频、歌词、封面和本地歌曲元数据，不提交本地数据库 ID、绝对路径、`scanError` 或整个 SQLite 文件。
-- 仅保存音频 `hash` 与可空的 `lyricsHash`，分别为文件原始内容的 SHA-256；不保存封面 hash。封面取自音频内嵌图片，随音频 hash 更新。创建上传返回 `requiredFiles` 和 `unchanged`；音频、歌词分别去重并补传缺失文件，完全一致时跳过；仅元数据变化复用对象。上传及提交时核对 R2 实际音频、歌词摘要。
-- 同步逐首执行并显示成功、跳过及失败数量；普通文件失败继续，鉴权失败停止。同一文件夹同步期间禁用重复同步和刷新。索引声明有歌词却读取失败时，该歌曲同步失败；无歌词或封面时覆盖会清除旧关联。
-- 网络播放通过查询参数 `authToken` 携带密钥下载完整音频。原生平台由播放器读取临时文件，WebView 后端转为 Blob 播放；封面按需加载，歌词或封面失败不阻止音频。音频上限 50 MiB、歌词 1 MiB、封面 10 MiB。
+- 同步按文件夹名称精确合并、按「文件夹 + 去掉末尾 .mp3 的文件名」匹配歌曲（扩展名忽略大小写）；同名覆盖，云端独有歌曲保留。上传音频、原文歌词、音标、封面和本地歌曲元数据，不提交本地数据库 ID、绝对路径、`scanError` 或整个 SQLite 文件。
+- 保存音频 `hash`、可空的原文 `lyricsHash` 和音标 `psLyricsHash`，分别为文件原始内容的 SHA-256；不保存封面 hash。封面取自音频内嵌图片，随音频 hash 更新。创建上传返回 `requiredFiles` 和 `unchanged`；音频、原文和音标分别去重并补传缺失文件，完全一致时跳过；仅元数据变化复用对象。上传及提交时核对 R2 实际音频、原文和音标摘要。
+- 同步逐首执行并显示成功、跳过及失败数量；普通文件失败继续，鉴权失败停止。同一文件夹同步期间禁用重复同步和刷新。索引声明有歌词却读取失败时，该歌曲同步失败；无原文或封面时覆盖会清除相应旧关联。本地无音标或旧客户端未提供音标时保留云端标注。索引中有音标但读取失败时该曲同步失败。新版客户端向旧服务端同步音标时会提示升级。
+- 网络播放通过查询参数 `authToken` 携带密钥下载完整音频。原生平台由播放器读取临时文件，WebView 后端转为 Blob 播放；封面按需加载，歌词或封面失败不阻止音频。音频上限 50 MiB、原文和音标各 1 MiB、封面 10 MiB。
+- 音标独立异步读取并缓存至 `network-cache/annotations/<连接摘要>-<歌曲 ID>.ps-cache`，按 `psLyricsHash` 校验。只更新音标不会使音频缓存失效。加载音标失败时仍可播放原文。
 - 原生平台按「磁盘 → 网络」读取并由 Rust 保存，WebView 后端按「内存 → 磁盘 → 网络」读取并通过二进制 IPC 保存。下载后开始播放，随后在后台写入各平台数据目录中的 `network-cache/<歌曲文件夹名>/<原始文件名>`。同目录保存同名 LRC 和以完整音频文件名加 `.json` 命名的完成标记。保留中文、空格和扩展名大小写，仅处理文件系统非法名称。桌面开发缓存通常位于 `apps/app/src-tauri/target/debug/network-cache`，目录需可写。完成标记保存音频 hash、歌词 hash 和连接摘要，不含明文密钥。不同连接的同路径文件覆盖保存，只匹配当前连接的缓存。原生网络播放用独立的临时文件，播放器释放文件后清理。
 - 磁盘缓存按列表已有音频 hash 与歌词 hash 及歌词存在状态匹配，不额外请求标识。命中时不请求音频与歌词；文件夹和歌曲列表仍联网，暂不支持完整离线浏览。新版本覆盖原文件，无歌词时删除旧 LRC。缓存使用临时文件和完成标记；文件缺失、长度不符或读取失败时重新下载。歌词下载失败时播放音频并警告，不发布完整缓存；保存失败不阻止本次播放。可手动删除 `network-cache` 清理缓存。
 - 网络封面按连接和歌曲音频 hash 缓存。App 内共用有大小上限的内存缓存，原生平台的列表和系统媒体面板共用歌曲目录中的 `<原始文件名>.cover`。封面可独立于音频和歌词缓存，未命中时合并同一首歌的封面下载。
 - 本地和网络共用暂停、上一首/下一首、顺序/随机/单曲循环、进度、音量及歌词。WebView 后端使用请求序号防竞态并回收 Blob URL，原生平台由 Rust 维护队列和会话版本并忽略已取消的媒体加载；覆盖当前歌曲后同步更新当前条目及队列 hash。
-- 地址和密钥保存在 localStorage 的 `ying-audio-player-network`；音量和模式保存在 `ying-audio-player-settings`。修改连接配置时终止旧网络请求、停止网络播放并释放网络缓存，本地播放不受影响。
+- 地址和密钥保存在 localStorage 的 `ying-audio-player-network`；音量、播放模式和歌词偏好保存在 `ying-audio-player-settings`。修改连接配置时终止旧网络请求、停止网络播放并释放网络缓存，本地播放不受影响。
 
 - 同步先计算 hash，再通过 `POST /api/upload/check` 每批最多 100 首批量比较 hash、元数据、未完成上传和 R2 文件存在状态；只对需要更新的歌曲创建上传会话。上传前重新读取并校验文件未变化，批量比较失败终止同步。计算 hash 和上传时在当前歌曲行底部显示加载条。
 
 ## 服务端数据与接口
 
-- API 基础路径为 `/api`：`GET /folder/list`、`POST /folder`、`DELETE /folder/:id`、`GET /audio/list?folderId=<id>`、`POST /upload`、`PUT /upload/:id/{audio,lyrics,cover}`、`POST /upload/:id/commit`、`GET /audio/:id?kind=<audio|lyrics|cover>`。文件夹删除幂等返回 `{ ok: true }`，D1 原子登记全部资源清理并删除文件夹、歌曲及上传记录，随后立即后台尝试清理 R2；失败保留队列，由每小时任务重试。
+- API 基础路径为 `/api`：`GET /folder/list`、`POST /folder`、`DELETE /folder/:id`、`GET /audio/list?folderId=<id>`、`POST /upload/check`、`POST /upload`、`PUT /upload/:id/{audio,lyrics,cover,psLyrics}`、`POST /upload/:id/commit`、`GET /audio/:id?kind=<audio|lyrics|cover|psLyrics>`。文件夹删除幂等返回 `{ ok: true }`，D1 原子登记全部资源清理并删除文件夹、歌曲及上传记录，随后立即后台尝试清理 R2；失败保留队列，由每小时任务重试。
 - D1/R2 绑定名为 `D1`、`R2`；schema 位于 `apps/server/src/db/schema.ts`，SQL 表名使用单数，导出变量加 `Table` 后缀。歌曲通过表达式唯一索引按「folderId + filename 去掉末尾 .mp3」匹配，保留其余大小写，不额外存储歌曲匹配名称。
-- `folder` 保存文件夹；`audio` 保存已发布的元数据、R2 引用和音频 hash 与歌词 hash。R2 key 为 `文件夹名/去扩展名文件名/audio|lyrics|cover`；不保留历史对象。音频/封面 URL 使用音频 `hash`，歌词 URL 使用 `lyricsHash` 作为 `hash` 查询参数，区分缓存并拒绝过期请求。
+- `folder` 保存文件夹；`audio` 保存已发布的元数据、R2 引用和音频、原文和音标摘要。R2 固定路径为 `文件夹名/去扩展名文件名/audio|lyrics|cover`。音标使用同前缀下的 `psLyrics/<psLyricsHash>`，提交后将旧版加入清理队列。仅更新音标时旧版在提交前仍可读取。音频/封面 URL 使用音频 `hash`，原文和音标 URL 分别使用 `lyricsHash`、`psLyricsHash` 作为 `hash` 查询参数，区分缓存并拒绝过期请求。
 - 创建上传会话时在 JSON 请求体中传入 `folderId`。`audioUpload` 保存待发布元数据、hash 和复用/新上传的对象引用；其 hash 用于本次上传校验，`audio` 的 hash 用于下次比较。上传 hash 必填；同曲最多一个未过期待提交会话。上传记录保存必需文件及完成状态，旧对象存在不能代替本次上传完成。
 - D1 与 R2 不共享事务：文件齐全后通过 Drizzle `db.batch` 原子更新歌曲、旧文件清理队列及提交标记。保留幂等、过期和并发检查；固定路径覆盖前设置 `updating` 并阻止媒体读取，提交后恢复；失败不回滚旧文件，释放失败会话以便立即重试；失败或过期后的下一次同步强制重传。D1 限制正常同曲并发，删除/过期和在途请求的极端交错仍可能冲突。
 - 上传会话从 `createdAt` 起超过 5 分钟即过期；再次同步会清理所在文件夹的过期未提交会话并重新上传，包括残留 `writing_audio` 等写入标记的会话。

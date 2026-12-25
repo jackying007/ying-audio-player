@@ -176,13 +176,15 @@ async function hashedPlan(folderId: number, patch = {}, contents = fileContents)
   return (await response.json()) as {
     id: string | null
     unchanged: boolean
-    requiredFiles: ('audio' | 'lyrics' | 'cover')[]
+    requiredFiles: import('../src/business/metadata').FileKind[]
   }
 }
 async function publishHashed(folderId: number, contents = fileContents) {
   const plan = await hashedPlan(folderId, {}, contents)
-  for (const kind of plan.requiredFiles)
+  for (const kind of plan.requiredFiles) {
+    if (kind === 'psLyrics') throw new Error('Unexpected annotation request')
     expect((await request(`/upload/${plan.id}/${kind}`, 'PUT', contents[kind])).status).toBe(200)
+  }
   expect((await request(`/upload/${plan.id}/commit`, 'POST')).status).toBe(200)
   return plan.id!
 }
@@ -196,6 +198,77 @@ beforeEach(() => {
 afterEach(async () => {
   await finishBackground()
   db.sqlite.close()
+})
+
+describe('independent phonetic lyrics', () => {
+  const first = '[00:01]大人(お(o)と(to)な(na))'
+  const changed = '[00:42]new'
+  const base = { ...metadata, hash: hash(fileContents.audio), lyricsHash: hash(fileContents.lyrics) }
+  async function check(folderId: number, text: string) {
+    return (
+      await request('/upload/check', 'POST', { folderId, audios: [{ ...base, psLyricsHash: hash(text) }] })
+    ).json()
+  }
+  async function publishPs(folderId: number, text: string) {
+    const plan = await hashedPlan(folderId, { psLyricsHash: hash(text) })
+    expect(plan.requiredFiles).toEqual(['psLyrics'])
+    expect((await request(`/upload/${plan.id}/psLyrics`, 'PUT', text)).status).toBe(200)
+    expect((await request(`/upload/${plan.id}/commit`, 'POST')).status).toBe(200)
+  }
+  test('only the annotation changes, with deduplication, missing-object repair and cleanup', async () => {
+    const f = await folder()
+    await publishHashed(f.id)
+    expect(await check(f.id, first)).toEqual([{ unchanged: false, supportsPsLyrics: true }])
+    await publishPs(f.id, first)
+    const [row] = await audios(f.id)
+    expect(row.psLyricsHash).toBe(hash(first))
+    const url = `/audio/${row.id}?kind=psLyrics&hash=${hash(first)}`
+    expect(await (await request(url)).text()).toBe(first)
+    expect(await check(f.id, first)).toEqual([{ unchanged: true, supportsPsLyrics: true }])
+    expect((await hashedPlan(f.id, { psLyricsHash: hash(first) })).unchanged).toBe(true)
+    const key = [...bucket.objects.keys()].find(key => key.endsWith('/' + hash(first)))!
+    expect(bucket.objects.delete(key)).toBe(true)
+    expect(await check(f.id, first)).toEqual([{ unchanged: false, supportsPsLyrics: true }])
+    await publishPs(f.id, first)
+    await publishPs(f.id, changed)
+    expect((await request(url)).status).toBe(409)
+    await cleanupAudioGarbage(createDb(env.D1), env.R2)
+    expect(bucket.objects.has(key)).toBe(false)
+    expect(bucket.objects.size).toBe(4)
+    await request('/folder/' + f.id, 'DELETE')
+    await finishBackground()
+    expect(bucket.objects.size).toBe(0)
+  })
+  test('legacy and unannotated updates keep the published annotation even when the original disappears', async () => {
+    const f = await folder()
+    const id = await upload(f.id, { psLyricsHash: hash(first) })
+    await files(id)
+    expect((await request(`/upload/${id}/commit`, 'POST')).status).toBe(409)
+    await request(`/upload/${id}/psLyrics`, 'PUT', first)
+    expect((await request(`/upload/${id}/commit`, 'POST')).status).toBe(200)
+    expect((await hashedPlan(f.id)).unchanged).toBe(true)
+    for (const patch of [{ hasLyrics: false }, { hasLyrics: false, title: 'changed', psLyricsHash: null }]) {
+      const plan = await hashedPlan(f.id, patch)
+      expect(plan.requiredFiles).toEqual([])
+      expect((await request(`/upload/${plan.id}/commit`, 'POST')).status).toBe(200)
+      await cleanupAudioGarbage(createDb(env.D1), env.R2)
+      const [row] = await audios(f.id)
+      expect(row.psLyricsHash).toBe(hash(first))
+      expect(row.lyricsHash).toBeNull()
+      expect(await (await request(`/audio/${row.id}?kind=psLyrics`)).text()).toBe(first)
+    }
+  })
+  test('rejects bad annotation hashes without blocking existing playback', async () => {
+    const f = await folder()
+    await publishHashed(f.id)
+    await publishPs(f.id, first)
+    const plan = await hashedPlan(f.id, { psLyricsHash: hash(changed) })
+    expect((await request(`/upload/${plan.id}/psLyrics`, 'PUT', 'wrong')).status).toBe(400)
+    const [row] = await audios(f.id)
+    expect(await (await request(`/audio/${row.id}?kind=audio`)).text()).toBe(fileContents.audio)
+    expect(await (await request(`/audio/${row.id}?kind=psLyrics`)).text()).toBe(first)
+    await publishPs(f.id, changed)
+  })
 })
 
 describe('fixed-path audio API', () => {
@@ -708,7 +781,8 @@ describe('fixed-path audio API', () => {
       expect(columns.some(column => ['audioKey', 'lyricsKey', 'coverKey'].includes(column.name))).toBe(false)
       expect(columns.filter(column => /hash/i.test(column.name)).map(column => column.name)).toEqual([
         'hash',
-        'lyricsHash'
+        'lyricsHash',
+        'psLyricsHash'
       ])
     }
     const f = await folder()

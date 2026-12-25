@@ -116,6 +116,7 @@ pub struct AudioInfo {
     link: String,
     lrc_link: String,
     has_lyrics: bool,
+    has_ps_lyrics: bool,
     duration_ms: Option<i64>,
     file_size: Option<i64>,
     has_cover: bool,
@@ -146,6 +147,7 @@ struct ScannedAudio {
     duration_ms: Option<i64>,
     file_size: Option<i64>,
     lrc_path: String,
+    ps_lrc_path: Option<String>,
     has_lyrics: bool,
     cover: Option<Cover>,
     error: Option<String>,
@@ -191,16 +193,14 @@ fn open_database(path: &Path) -> Result<Connection> {
     ))
     .map_err(db_error)?;
     // Migration 1: preserve original names independently of file paths or document URIs.
-    let has_filename = tx
+    let columns = tx
         .prepare("PRAGMA table_info(audios)")
         .map_err(db_error)?
         .query_map([], |row| row.get::<_, String>(1))
         .map_err(db_error)?
         .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(db_error)?
-        .iter()
-        .any(|name| name == "filename");
-    if !has_filename {
+        .map_err(db_error)?;
+    if !columns.iter().any(|name| name == "filename") {
         tx.execute_batch("ALTER TABLE audios ADD COLUMN filename TEXT NOT NULL DEFAULT '';")
             .map_err(db_error)?;
         let paths = tx
@@ -220,7 +220,12 @@ fn open_database(path: &Path) -> Result<Connection> {
             )
             .map_err(db_error)?;
         }
-        tx.pragma_update(None, "user_version", 1)
+    }
+    // Older indexes discover existing annotations on the next explicit refresh.
+    if !columns.iter().any(|name| name == "ps_lrc_path") {
+        tx.execute_batch("ALTER TABLE audios ADD COLUMN ps_lrc_path TEXT;")
+            .map_err(db_error)?;
+        tx.pragma_update(None, "user_version", 2)
             .map_err(db_error)?;
     }
     tx.commit().map_err(db_error)?;
@@ -269,7 +274,7 @@ fn query_audios(db: &Connection, folder_id: i64) -> Result<Vec<AudioInfo>> {
     get_folder(db, folder_id)?;
     db.prepare(
         "SELECT id, folder_id, path, name, title, artist, duration_ms,
-        file_size, lrc_path, has_lyrics, (cover_mime IS NOT NULL AND cover_data IS NOT NULL), scan_error, filename FROM audios
+        file_size, lrc_path, has_lyrics, (cover_mime IS NOT NULL AND cover_data IS NOT NULL), scan_error, filename, ps_lrc_path IS NOT NULL FROM audios
         WHERE folder_id = ? ORDER BY name COLLATE NOCASE, path",
     )
     .map_err(db_error)?
@@ -286,6 +291,7 @@ fn query_audios(db: &Connection, folder_id: i64) -> Result<Vec<AudioInfo>> {
             file_size: row.get(7)?,
             lrc_link: row.get(8)?,
             has_lyrics: row.get(9)?,
+            has_ps_lyrics: row.get(13)?,
             has_cover: row.get(10)?,
             scan_error: row.get(11)?,
             mime: "audio/mpeg",
@@ -335,6 +341,7 @@ fn scan_file(path: &Path) -> ScannedAudio {
         file_size: None,
         lrc_path: display_path(&lrc_path),
         has_lyrics: lrc_path.is_file(),
+        ps_lrc_path: None,
         cover: None,
         error: None,
     };
@@ -392,6 +399,18 @@ fn scan_directory(path: &Path) -> Result<Vec<ScannedAudio>> {
             audios.push(scan_file(&path));
         }
     }
+    // A.ps.lrc belongs to A.ps.mp3 first, regardless of directory order.
+    let originals: HashSet<_> = audios
+        .iter()
+        .filter(|a| a.has_lyrics)
+        .map(|a| a.lrc_path.to_lowercase())
+        .collect();
+    for audio in &mut audios {
+        let target = Path::new(&audio.path).with_extension("ps.lrc");
+        if target.is_file() && !originals.contains(&display_path(&target).to_lowercase()) {
+            audio.ps_lrc_path = Some(display_path(&target));
+        }
+    }
     Ok(audios)
 }
 
@@ -439,17 +458,17 @@ fn save_named_scan(
     let mut warnings = Vec::new();
     for audio in audios {
         let id: i64 = tx.query_row("INSERT INTO audios(folder_id, path, name, title, artist, duration_ms,
-            file_size, lrc_path, has_lyrics, cover_mime, cover_data, scan_error, filename) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            file_size, lrc_path, has_lyrics, cover_mime, cover_data, scan_error, filename, ps_lrc_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(folder_id, path) DO UPDATE SET name=excluded.name, title=excluded.title,
             artist=excluded.artist, duration_ms=excluded.duration_ms, file_size=excluded.file_size,
             lrc_path=excluded.lrc_path, has_lyrics=excluded.has_lyrics,
             cover_mime=excluded.cover_mime, cover_data=excluded.cover_data,
-            scan_error=excluded.scan_error, filename=excluded.filename RETURNING id",
+            scan_error=excluded.scan_error, filename=excluded.filename, ps_lrc_path=excluded.ps_lrc_path RETURNING id",
             params![folder.id, audio.path, audio.name, audio.title, audio.artist, audio.duration_ms,
                 audio.file_size, audio.lrc_path, audio.has_lyrics,
                 audio.cover.as_ref().map(|cover| cover.mime.as_str()),
                 audio.cover.as_ref().map(|cover| cover.data.as_slice()),
-                audio.error, audio.filename], |r| r.get(0)).map_err(db_error)?;
+                audio.error, audio.filename, audio.ps_lrc_path], |r| r.get(0)).map_err(db_error)?;
         old_ids.remove(&id);
         if let Some(error) = &audio.error {
             warnings.push(format!("{}：{error}", audio.name));
@@ -679,18 +698,28 @@ pub(crate) fn desktop_playback_path(
     Ok(path)
 }
 
+fn indexed_annotation(db: &Connection, audio_id: i64) -> Result<String> {
+    db.query_row(
+        "SELECT ps_lrc_path FROM audios WHERE id = ?",
+        [audio_id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map_err(db_error)?
+    .flatten()
+    .ok_or_else(|| "歌曲没有音标，请刷新列表".into())
+}
+
 async fn read_indexed_file(
     app: tauri::AppHandle,
     audio_id: i64,
-    lyrics: bool,
+    lookup: fn(&Connection, i64) -> Result<String>,
 ) -> Result<tauri::ipc::Response> {
-    #[cfg(not(mobile))]
     let database = database_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(not(mobile))]
-        let path = indexed_file(&open_database(&database)?, audio_id, lyrics)?;
+        let path = lookup(&open_database(&database)?, audio_id)?;
         #[cfg(mobile)]
-        let temporary = materialize_for_playback(&app, audio_id, lyrics)?;
+        let temporary = mobile_files::materialize(&app, &path)?;
         #[cfg(mobile)]
         let path = &temporary.0;
         fs::read(path)
@@ -703,12 +732,25 @@ async fn read_indexed_file(
 
 #[tauri::command]
 pub async fn read_audio(app: tauri::AppHandle, audio_id: i64) -> Result<tauri::ipc::Response> {
-    read_indexed_file(app, audio_id, false).await
+    read_indexed_file(app, audio_id, |db, id| indexed_file(db, id, false)).await
 }
 
 #[tauri::command]
-pub async fn read_lyrics(app: tauri::AppHandle, audio_id: i64) -> Result<tauri::ipc::Response> {
-    read_indexed_file(app, audio_id, true).await
+pub async fn read_lyrics(
+    app: tauri::AppHandle,
+    audio_id: i64,
+    annotated: Option<bool>,
+) -> Result<tauri::ipc::Response> {
+    read_indexed_file(
+        app,
+        audio_id,
+        if annotated.unwrap_or(false) {
+            indexed_annotation
+        } else {
+            |db, id| indexed_file(db, id, true)
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -720,6 +762,31 @@ mod tests {
         tag::{Tag, TagExt, TagType},
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn annotation_survives_restart_and_yields_to_another_songs_original() {
+        let fixture = Fixture::new();
+        let music = fixture.music();
+        let mut db = fixture.db();
+        let state = LocalAudioState::default();
+        mp3(&music.join("a.mp3"), false);
+        let annotation = music.join("a.ps.lrc");
+        fs::write(&annotation, "[00:01]歌(う(u)た(ta))").unwrap();
+        let folder = index_folder(&mut db, &state, &music).unwrap().folder;
+        drop(db);
+        let mut db = fixture.db();
+        let song = &query_audios(&db, folder.id).unwrap()[0];
+        assert!(song.has_ps_lyrics && !song.has_lyrics);
+        assert_eq!(
+            indexed_annotation(&db, song.id).unwrap(),
+            display_path(&annotation.canonicalize().unwrap())
+        );
+        mp3(&music.join("a.ps.Mp3"), false);
+        reindex_folder(&mut db, &state, folder.id).unwrap();
+        let songs = query_audios(&db, folder.id).unwrap();
+        assert!(!songs[0].has_ps_lyrics && songs[1].has_lyrics);
+        assert!(indexed_annotation(&db, song.id).is_err());
+    }
 
     #[test]
     fn temporary_mobile_read_is_cleaned_up_on_error() {
@@ -810,7 +877,7 @@ mod tests {
             params![old_path, original.id],
         )
         .unwrap();
-        db.execute_batch("ALTER TABLE audios DROP COLUMN filename; PRAGMA user_version = 0;")
+        db.execute_batch("ALTER TABLE audios DROP COLUMN filename; ALTER TABLE audios DROP COLUMN ps_lrc_path; PRAGMA user_version = 0;")
             .unwrap();
         drop(db);
         for _ in 0..2 {
@@ -827,7 +894,7 @@ mod tests {
             assert_eq!(
                 db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                1
+                2
             );
         }
     }

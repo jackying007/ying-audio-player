@@ -14,6 +14,7 @@ struct FolderAccessTests {
         let bytes = Data([1, 2, 3])
         try bytes.write(to: song)
         try Data("歌词".utf8).write(to: music.appendingPathComponent("我的歌.LRC"))
+        try Data("音标".utf8).write(to: music.appendingPathComponent("我的歌.ps.lrc"))
         try bytes.write(to: nested.appendingPathComponent("不递归.mp3"))
         try manager.createSymbolicLink(at: music.appendingPathComponent("跳过.mp3"), withDestinationURL: song)
 
@@ -35,6 +36,14 @@ struct FolderAccessTests {
         let lyrics = try reopened.materialize(file.lyricsUri!)
         let lyricsText = try String(contentsOf: lyrics, encoding: .utf8)
         precondition(lyricsText == "歌词")
+        let ps = try reopened.materialize(file.psLyricsUri!)
+        let psText = try String(contentsOf: ps, encoding: .utf8)
+        precondition(psText == "音标")
+        let conflict = music.appendingPathComponent("我的歌.ps.mp3")
+        try bytes.write(to: conflict)
+        let both = try reopened.list(id)
+        precondition(both.files.allSatisfy { $0.psLyricsUri == nil })
+        try manager.removeItem(at: conflict)
 
         reopened.startAccess = { _ in false }
         do {

@@ -11,7 +11,7 @@ import {
   updatePlaybackFolder,
   type AudioInfo
 } from './audio-store'
-import { connectionSignal, networkApi, HttpError, type NetworkFolder, type UploadMetadata } from '@/api'
+import { connectionSignal, networkApi, HttpError, type NetworkFolder, type UploadMetadata, type FileKind } from '@/api'
 import { toNetworkAudio } from '@/lib/network-audio'
 
 type Entry = { audios?: AudioInfo[]; loading: boolean; error?: string }
@@ -176,13 +176,7 @@ export async function removeNetworkFolder(folderId: number): Promise<boolean> {
 function updateSync(id: string, patch: Partial<SyncState>) {
   useNetworkAudioStore.setState(state => ({ syncs: { ...state.syncs, [id]: { ...state.syncs[id], ...patch } } }))
 }
-async function uploadFile(
-  id: string,
-  kind: 'audio' | 'lyrics' | 'cover',
-  bytes: Uint8Array,
-  limit: number,
-  signal: AbortSignal
-) {
+async function uploadFile(id: string, kind: FileKind, bytes: Uint8Array, limit: number, signal: AbortSignal) {
   if (!bytes.byteLength || bytes.byteLength > limit) throw new Error(`${kind} 文件为空或超过大小限制`)
   await networkApi.uploadFile(id, kind, new Blob([new Uint8Array(bytes)]), signal)
 }
@@ -217,10 +211,16 @@ export async function syncLocalFolder(id: string) {
       if (!audio.filename) throw new Error('歌曲缺少原始文件名，请刷新文件夹后重试')
       const bytes = await localAudio.readAudio(audio.id)
       const lyrics = audio.hasLyrics ? await localAudio.readLyrics(audio.id) : undefined
+      const psLyrics = audio.hasPsLyrics ? await localAudio.readPsLyrics(audio.id) : undefined
+      if (psLyrics && (!psLyrics.length || psLyrics.length > 1024 * 1024)) throw new Error('音标文件为空或超过 1 MiB')
       const localCover = audio.hasCover ? await localAudio.getCover(audio.id) : null
       if (audio.hasCover && !localCover) throw new Error('本地封面不存在，请刷新文件夹后重试')
       const cover = localCover ? new Uint8Array(localCover.data) : undefined
-      const [hash, lyricsHash] = await Promise.all([fileHash(bytes), lyrics ? fileHash(lyrics) : null])
+      const [hash, lyricsHash, psLyricsHash] = await Promise.all([
+        fileHash(bytes),
+        lyrics ? fileHash(lyrics) : null,
+        psLyrics ? fileHash(psLyrics) : undefined
+      ])
       signal.throwIfAborted()
       const metadata: UploadMetadata = {
         filename: audio.filename,
@@ -232,9 +232,10 @@ export async function syncLocalFolder(id: string) {
         hasLyrics: audio.hasLyrics,
         coverMime: localCover?.mime ?? null,
         hash,
-        lyricsHash
+        lyricsHash,
+        psLyricsHash
       }
-      return { bytes, lyrics, cover, metadata }
+      return { bytes, lyrics, psLyrics, cover, metadata }
     }
     const fatal = (error: unknown) =>
       signal.aborted || (error instanceof HttpError && (error.status === 401 || error.status === 503))
@@ -263,6 +264,8 @@ export async function syncLocalFolder(id: string) {
       signal.throwIfAborted()
       if (results.length !== batch.length) throw new Error('服务端返回的比较结果数量不符')
       batch.forEach((item, index) => {
+        if (item.metadata.psLyricsHash && !results[index].supportsPsLyrics)
+          throw new Error('服务端不支持音标同步，请先升级服务端')
         item.unchanged = results[index].unchanged
       })
     }
@@ -276,7 +279,7 @@ export async function syncLocalFolder(id: string) {
       }
       updateSync(id, { phase: 'uploading', currentAudioId: audio.id })
       try {
-        const { bytes, lyrics, cover, metadata: current } = await read(audio)
+        const { bytes, lyrics, psLyrics, cover, metadata: current } = await read(audio)
         if (JSON.stringify(current) !== JSON.stringify(metadata)) throw new Error('本地文件已变化，请重新同步')
         const upload = await networkApi.createUpload(remote.id, metadata, signal)
         if (upload.unchanged) {
@@ -289,9 +292,14 @@ export async function syncLocalFolder(id: string) {
             await uploadFile(upload.id, 'lyrics', lyrics, 1024 * 1024, signal)
           if (cover && upload.requiredFiles.includes('cover'))
             await uploadFile(upload.id, 'cover', cover, 10 * 1024 * 1024, signal)
+          if (upload.requiredFiles.includes('psLyrics')) {
+            if (!psLyrics) throw new Error('未找到待上传的音标文件')
+            await uploadFile(upload.id, 'psLyrics', psLyrics, 1024 * 1024, signal)
+          }
           await networkApi.commitUpload(upload.id, signal)
           succeeded++
-          invalidateAudioCache(remote.id, 'network')
+          if (upload.requiredFiles.length !== 1 || upload.requiredFiles[0] !== 'psLyrics')
+            invalidateAudioCache(remote.id, 'network')
         }
       } catch (error) {
         if (signal.aborted || (error instanceof HttpError && (error.status === 401 || error.status === 503)))

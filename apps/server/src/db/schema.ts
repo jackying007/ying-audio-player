@@ -22,7 +22,8 @@ export const audioTable = sqliteTable(
     keyPrefix: text().notNull(),
     // 音频与歌词各自的 SHA-256；封面随音频更新，不单独保存 hash。
     hash: text().notNull(),
-    lyricsHash: text()
+    lyricsHash: text(),
+    psLyricsHash: text()
   },
   table => [uniqueIndex('audioIndex').on(table.folderId, songNameSql(table.filename))]
 )
@@ -47,6 +48,7 @@ export const audioUploadTable = sqliteTable(
     keyPrefix: text().notNull(),
     hash: text().notNull(),
     lyricsHash: text(),
+    psLyricsHash: text(),
     createdAt: integer().notNull(),
     committed: integer().notNull().default(0)
   },

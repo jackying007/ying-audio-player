@@ -72,6 +72,7 @@ pub fn index(
                 file_size: document.size,
                 lrc_path: String::new(),
                 has_lyrics: false,
+                ps_lrc_path: None,
                 cover: None,
                 error: Some(error),
             },
@@ -83,6 +84,7 @@ pub fn index(
         audio.file_size = document.size.or(audio.file_size);
         audio.has_lyrics = document.lyrics_uri.is_some();
         audio.lrc_path = document.lyrics_uri.unwrap_or_default();
+        audio.ps_lrc_path = document.ps_lyrics_uri;
         audios.push(audio);
     }
     save_named_scan(db, uri, &directory.name, &audios)

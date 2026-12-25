@@ -23,6 +23,7 @@ fn main() {
             "network-cache",
             tauri_build::InlinedPlugin::new().commands(&[
                 "read_cache",
+                "ps_lyrics_cache",
                 "save_cache",
                 "begin_cache_write",
                 "write_cache_chunk",
@@ -32,7 +33,11 @@ fn main() {
         )
         .plugin(
             "native-playback",
-            tauri_build::InlinedPlugin::new().commands(&["control", "load_cover"]),
+            tauri_build::InlinedPlugin::new().commands(&[
+                "control",
+                "load_cover",
+                "load_ps_lyrics",
+            ]),
         );
     tauri_build::try_build(attributes).expect("failed to build Tauri application");
 }

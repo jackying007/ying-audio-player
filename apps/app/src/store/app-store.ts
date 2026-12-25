@@ -7,6 +7,7 @@ type AppStore = {
   inited: boolean
   volume: number
   playMode: PlayMode
+  preferPsLyrics: boolean
   localFolderList: LocalAudioFolder[]
   loading: boolean
   importing: boolean
@@ -21,6 +22,7 @@ export const useAppStore = create<AppStore>()(
       inited: false,
       volume: 0.75,
       playMode: 'sequence',
+      preferPsLyrics: false,
       localFolderList: [],
       loading: false,
       importing: false,
@@ -29,12 +31,13 @@ export const useAppStore = create<AppStore>()(
     }),
     {
       name: 'ying-audio-player-settings',
-      partialize: state => ({ volume: state.volume, playMode: state.playMode }),
+      partialize: state => ({ volume: state.volume, playMode: state.playMode, preferPsLyrics: state.preferPsLyrics }),
       merge: (persisted, current) => {
         const volume = (persisted as { volume?: unknown } | undefined)?.volume
         const playMode = (persisted as { playMode?: unknown } | undefined)?.playMode
         return {
           ...current,
+          preferPsLyrics: (persisted as { preferPsLyrics?: unknown } | undefined)?.preferPsLyrics === true,
           playMode: isPlayMode(playMode) ? playMode : current.playMode,
           volume:
             typeof volume === 'number' && Number.isFinite(volume) && volume >= 0 && volume <= 1

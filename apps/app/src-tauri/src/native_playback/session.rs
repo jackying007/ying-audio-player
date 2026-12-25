@@ -140,7 +140,7 @@ struct Session {
     volume: f64,
     wants_play: bool,
     connection: Connection,
-    cover_connection: watch::Sender<Connection>,
+    media_connection: watch::Sender<Connection>,
     stage: Option<tempfile::TempDir>,
     client: Result<reqwest::Client, String>,
     file: Option<media::File>,
@@ -156,14 +156,14 @@ impl Session {
         app: Option<AppHandle>,
         engine: Engine,
         sender: mpsc::UnboundedSender<Message>,
-        cover_connection: watch::Sender<Connection>,
+        media_connection: watch::Sender<Connection>,
         client: Result<reqwest::Client, String>,
     ) -> Self {
         Self {
             app,
             engine,
             sender,
-            cover_connection,
+            media_connection,
             client,
             snapshot: Snapshot::default(),
             queue: Queue::default(),
@@ -580,7 +580,7 @@ impl Session {
             Command::Connection { server_url, token } => {
                 let connection = Connection { server_url, token };
                 if self.connection != connection {
-                    self.cover_connection.send_replace(connection.clone());
+                    self.media_connection.send_replace(connection.clone());
                     self.connection = connection;
                     if self.snapshot.disconnect_network() {
                         self.stop().await;
@@ -799,9 +799,60 @@ fn request_exit(app: &AppHandle) {
     });
 }
 
-struct CoverAccess {
+struct MediaAccess {
     connection: watch::Receiver<Connection>,
     client: Result<reqwest::Client, String>,
+}
+
+#[tauri::command]
+async fn load_ps_lyrics(
+    app: AppHandle,
+    audio_id: i64,
+    link: String,
+    hash: String,
+    server_url: String,
+    token: String,
+) -> Result<tauri::ipc::Response, String> {
+    let access = app.state::<MediaAccess>();
+    let mut settings = access.connection.clone();
+    let expected = Connection { server_url, token };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        settings.wait_for(|s| *s == expected),
+    )
+    .await
+    .map_err(|_| "服务端设置已变更")?
+    .map_err(|_| "原生播放会话已关闭")?;
+    let url = http::media_url(&expected, &link, audio_id, "psLyrics")?;
+    if audio_id <= 0
+        || !url
+            .query_pairs()
+            .filter_map(|(k, v)| (k == "hash").then_some(v))
+            .eq([hash.as_str()])
+    {
+        return Err("无效的音标版本".into());
+    }
+    let key = crate::network_cache::PsLyricsKey {
+        connection: http::digest(
+            &serde_json::to_vec(&[expected.server_url, expected.token])
+                .map_err(|e| e.to_string())?,
+        ),
+        audio_id: audio_id as u64,
+        hash,
+    };
+    tokio::select! {
+        biased;
+        _ = settings.changed() => Err("服务端设置已变更，请刷新列表".into()),
+        result = async {
+            if let Ok(bytes) = key.cached(&app, None).await {
+                return Ok(tauri::ipc::Response::new(bytes));
+            }
+            let client = access.client.as_ref().map_err(Clone::clone)?;
+            let bytes = http::verified(http::fetch(client,url,1024 * 1024).await?,Some(&key.hash))?;
+            let _ = key.cached(&app,Some(bytes.clone())).await;
+            Ok(tauri::ipc::Response::new(bytes))
+        } => result
+    }
 }
 
 #[tauri::command]
@@ -814,7 +865,7 @@ async fn load_cover(
     server_url: String,
     token: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let access = app.state::<CoverAccess>();
+    let access = app.state::<MediaAccess>();
     let mut settings = access.connection.clone();
     let expected = Connection { server_url, token };
     // A list may request its first cover while the frontend's connection update is in flight.
@@ -890,17 +941,17 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 exit: Default::default(),
             });
             app.manage(CoverCache::default());
-            let (cover_connection, connection) = watch::channel(Connection::default());
+            let (media_connection, connection) = watch::channel(Connection::default());
             let client = http::client();
-            app.manage(CoverAccess {
+            app.manage(MediaAccess {
                 connection,
                 client: client.clone(),
             });
-            let session = Session::new(Some(app.clone()), engine, sender, cover_connection, client);
+            let session = Session::new(Some(app.clone()), engine, sender, media_connection, client);
             tauri::async_runtime::spawn(session.run(receiver));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![#![plugin(native_playback)] control, load_cover])
+        .invoke_handler(tauri::generate_handler![#![plugin(native_playback)] control, load_cover, load_ps_lyrics])
         .build()
 }
 

@@ -91,7 +91,8 @@ mock.module('@tauri-apps/api/core', () => ({
       const audio = current?.source !== 'network' && current?.id === audioId ? current : (indexed ?? local)
       if (command.endsWith('read_audio') && audioId === 1 && localReadHook)
         return (await localReadHook()).slice().buffer
-      const bytes = files.get(command.endsWith('read_audio') ? audio.link : audio.lrcLink)
+      const annotated = 'annotated' in input && input.annotated
+      const bytes = files.get(annotated ? 'ps:' + audioId : command.endsWith('read_audio') ? audio.link : audio.lrcLink)
       if (!bytes) throw new Error('missing indexed file')
       return bytes.slice().buffer
     }
@@ -1316,6 +1317,120 @@ test('document URI playback and sync use indexed IDs and preserve the original f
     { command: 'plugin:local-audio|read_audio', audioId: 42 },
     { command: 'plugin:local-audio|read_lyrics', audioId: 42 }
   ])
+})
+
+test('annotation-only sync uses the indexed file and its own upload hash', async () => {
+  prepareLocalRemoval()
+  useLocalAudioStore.setState({ '1': { audios: [{ ...local, hasPsLyrics: true }] } })
+  const content = '[00:03]大人(お(o)と(to)な(na))'
+  const bytes = new TextEncoder().encode(content)
+  files.set('ps:1', bytes)
+  const psLyricsHash = await fileHash(bytes)
+  const remote = toNetworkAudio(row)
+  await playAndSave(remote)
+  const uploads: string[] = []
+  fetchHandler = async (url, init) => {
+    const path = new URL(url).pathname
+    if (path === '/api/folder') return json({ id: 1, name: '音乐' })
+    if (path === '/api/upload/check') {
+      expect(JSON.parse(String(init.body)).audios[0]).toMatchObject({ psLyricsHash, lyricsHash: null })
+      return json([{ unchanged: false, supportsPsLyrics: true }])
+    }
+    if (path === '/api/upload') {
+      expect(JSON.parse(String(init.body)).psLyricsHash).toBe(psLyricsHash)
+      return json({ id: 'abc', unchanged: false, requiredFiles: ['psLyrics'] })
+    }
+    if (init.method === 'PUT') {
+      expect(await new Response(init.body).text()).toBe(content)
+      uploads.push(path)
+    }
+    return json([])
+  }
+  await syncLocalFolder('1')
+  expect(uploads).toEqual(['/api/upload/abc/psLyrics'])
+  expect(cachedMap.has(remote.link)).toBe(true)
+  expect(useNetworkAudioStore.getState().syncs['1']).toMatchObject({ succeeded: 1, failures: [] })
+  files.delete('ps:1')
+  await syncLocalFolder('1')
+  expect(useNetworkAudioStore.getState().syncs['1'].failures).toHaveLength(1)
+})
+
+test('a legacy worker cannot silently skip a local annotation', async () => {
+  prepareLocalRemoval()
+  useLocalAudioStore.setState({ '1': { audios: [{ ...local, hasPsLyrics: true }] } })
+  files.set('ps:1', new TextEncoder().encode('[00:03]example'))
+  fetchHandler = async url =>
+    new URL(url).pathname === '/api/folder' ? json({ id: 1, name: '音乐' }) : json([{ unchanged: true }])
+  await syncLocalFolder('1')
+  expect(useNetworkAudioStore.getState().syncs['1'].message).toContain('升级服务端')
+  expect(useNetworkAudioStore.getState().syncs['1'].skipped).toBe(0)
+})
+
+test('local annotation playback preserves the original and respects the global preference', async () => {
+  files.set('ps:1', new TextEncoder().encode('[00:42]大人(お(o)と(to)な(na))'))
+  files.set(local.lrcLink, new TextEncoder().encode('[00:40]大人'))
+  await playAudio({ ...local, hasLyrics: true, hasPsLyrics: true })
+  expect(useAudioStore.getState()).toMatchObject({
+    currentLrc: '[00:40]大人',
+    currentPsLrc: '[00:42]大人(お(o)と(to)な(na))'
+  })
+  useAppStore.setState({ preferPsLyrics: true })
+  await playAudio({ ...local, hasLyrics: true })
+  expect(useAudioStore.getState().currentPsLrc).toBeUndefined()
+  expect(useAppStore.getState().preferPsLyrics).toBe(true)
+  useAppStore.setState({ preferPsLyrics: false })
+})
+
+test('a missing local annotation falls back and can be retried when replaying the same song', async () => {
+  files.set(local.lrcLink, new TextEncoder().encode('[00:01]original'))
+  const song = { ...local, hasLyrics: true, hasPsLyrics: true }
+  await playAudio(song)
+  expect(useAudioStore.getState().currentLrc).toBe('[00:01]original')
+  expect(useAudioStore.getState().currentPsLrc).toBeUndefined()
+  files.set('ps:1', new TextEncoder().encode('[00:02]annotation'))
+  await playAudio(song)
+  await Bun.sleep(0)
+  expect(useAudioStore.getState().currentPsLrc).toBe('[00:02]annotation')
+})
+
+test('a late network annotation cannot replace the next song, and a hash change reloads only lyrics', async () => {
+  const old = '[00:03]old'
+  const next = '[00:05]new'
+  const song = { ...row, psLyricsHash: await fileHash(new TextEncoder().encode(old)) }
+  const remote = toNetworkAudio(song)
+  const ready = deferred<void>()
+  const slow = deferred<Response>()
+  let downloads = 0
+  fetchHandler = async url => {
+    const parsed = new URL(url)
+    if (parsed.searchParams.get('kind') === 'psLyrics') {
+      if (parsed.searchParams.get('hash') === song.psLyricsHash) {
+        ready.resolve()
+        return slow.promise
+      }
+      return new Response(next)
+    }
+    downloads++
+    return new Response('music')
+  }
+  await playAudio(remote, { audioList: [remote], playlistFolderId: 1 })
+  await ready.promise
+  expect(useAudioStore.getState().playState).toBe(PlayState.Playing)
+  const { updatePlaybackFolder } = await import('../src/store/audio-store')
+  const loaded = deferred<void>()
+  const unsubscribe = useAudioStore.subscribe(state => {
+    if (state.currentPsLrc === next) loaded.resolve()
+  })
+  updatePlaybackFolder(1, 'network', [
+    toNetworkAudio({ ...row, psLyricsHash: await fileHash(new TextEncoder().encode(next)) })
+  ])
+  await loaded.promise
+  unsubscribe()
+  expect(downloads).toBe(1)
+  await playAudio(local)
+  slow.resolve(new Response(old))
+  await Bun.sleep(0)
+  expect(useAudioStore.getState().currentPsLrc).toBeUndefined()
 })
 
 test('an unreadable indexed local lyric does not prevent audio playback', async () => {

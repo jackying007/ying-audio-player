@@ -37,6 +37,10 @@ export const localAudio = {
     new Uint8Array(await invoke<ArrayBuffer | number[]>('plugin:local-audio|read_audio', { audioId })),
   readLyrics: async (audioId: number) =>
     new Uint8Array(await invoke<ArrayBuffer | number[]>('plugin:local-audio|read_lyrics', { audioId })),
+  readPsLyrics: async (audioId: number) =>
+    new Uint8Array(
+      await invoke<ArrayBuffer | number[]>('plugin:local-audio|read_lyrics', { audioId, annotated: true })
+    ),
   annotationTarget: (audioId: number) => invoke<AnnotationTarget>('plugin:local-audio|annotation_target', { audioId }),
   codexStatus: () => invoke<CodexStatus>('plugin:local-audio|codex_status'),
   codexLogin: () => invoke<void>('plugin:local-audio|codex_login'),

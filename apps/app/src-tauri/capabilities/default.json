@@ -7,6 +7,7 @@
     "core:default",
     "native-playback:allow-control",
     "native-playback:allow-load-cover",
+    "native-playback:allow-load-ps-lyrics",
     "opener:default",
     "dialog:default",
     "local-audio:allow-list-folders",
@@ -16,6 +17,7 @@
     "local-audio:allow-refresh-folder",
     "local-audio:allow-remove-folder",
     "network-cache:allow-read-cache",
+    "network-cache:allow-ps-lyrics-cache",
     "network-cache:allow-save-cache",
     {
       "identifier": "fs:scope",

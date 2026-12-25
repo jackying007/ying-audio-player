@@ -181,7 +181,22 @@ fn save(
     if result.is_err() {
         let _ = fs::remove_file(temp);
     }
-    result
+    result?;
+    let db = open_database(database)?;
+    let updated = db
+        .execute(
+            "UPDATE audios SET ps_lrc_path = ? WHERE id = ? AND lrc_path = ?",
+            rusqlite::params![
+                super::display_path(&target),
+                id,
+                super::display_path(&source)
+            ],
+        )
+        .map_err(super::db_error)?;
+    if updated == 0 {
+        return Err("标注已保存，请刷新文件夹更新索引".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -225,6 +240,10 @@ mod tests {
         assert!(target.is_dir());
         fs::remove_dir(&target).unwrap();
         write(None).unwrap();
+        assert_eq!(
+            super::super::indexed_annotation(&db, id).unwrap(),
+            super::super::display_path(&target.canonicalize().unwrap())
+        );
         assert_eq!(fs::read_to_string(&source).unwrap(), "私");
         assert_eq!(
             fs::read_to_string(&target).unwrap(),

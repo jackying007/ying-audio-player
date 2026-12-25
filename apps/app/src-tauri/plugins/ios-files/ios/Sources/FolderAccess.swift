@@ -22,6 +22,7 @@ struct FolderAccess {
         let name: String
         let size: Int?
         let lyricsUri: String?
+        let psLyricsUri: String?
     }
 
     struct Directory: Encodable {
@@ -134,11 +135,15 @@ struct FolderAccess {
                         lyrics[stem] = min(lyrics[stem] ?? name, name)
                     }
                 }
+                let stems = Set(audio.map { $0.0.deletingPathExtension().lastPathComponent })
                 return Directory(name: directory.lastPathComponent, files: audio.map { entry, size in
                     let name = entry.lastPathComponent
                     let stem = entry.deletingPathExtension().lastPathComponent
+                    let psStem = stem + ".ps"
+                    let psName = stems.contains(psStem) ? nil : lyrics[psStem]
                     return Document(uri: fileToken(folder, name), name: name, size: size,
-                                    lyricsUri: lyrics[stem].map { fileToken(folder, $0) })
+                                    lyricsUri: lyrics[stem].map { fileToken(folder, $0) },
+                                    psLyricsUri: psName.map { fileToken(folder, $0) })
                 })
             }
         }

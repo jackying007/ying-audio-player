@@ -194,8 +194,10 @@ function LocalAudioMenu({ target, onClose }: { target: AudioMenuTarget; onClose:
           cancelLabel: '取消'
         })
       )
-      if (filename) toast.success(`已保存「${filename}」`, { id: progress })
-      else toast.dismiss(progress)
+      if (filename) {
+        await loadFolderAudios(String(target.audio.folderId))
+        toast.success(`已保存「${filename}」`, { id: progress })
+      } else toast.dismiss(progress)
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
       toast.error(`标注失败：${message}`, {

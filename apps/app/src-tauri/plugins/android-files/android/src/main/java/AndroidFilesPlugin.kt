@@ -110,12 +110,13 @@ class AndroidFilesPlugin(private val activity: Activity) : Plugin(activity) {
                 }
             } ?: error("无法完整读取文件夹")
             val files = JSONArray()
-            MusicDocuments.songs(entries).forEach { (song, lyrics) ->
+            MusicDocuments.songs(entries).forEach { (song, lyrics, psLyrics) ->
                 files.put(JSONObject().apply {
                     put("uri", song.uri)
                     put("name", song.name)
                     put("size", song.size ?: JSONObject.NULL)
                     put("lyricsUri", lyrics?.uri ?: JSONObject.NULL)
+                    put("psLyricsUri", psLyrics?.uri ?: JSONObject.NULL)
                 })
             }
             JSObject().put("name", name).put("files", files)

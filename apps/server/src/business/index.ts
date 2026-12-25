@@ -44,6 +44,11 @@ async function readUpload(body: ReadableStream<Uint8Array>, length: number) {
   }
 }
 
+function mediaHash(row: Pick<StoredAudio, 'hash' | 'lyricsHash' | 'psLyricsHash'>, kind: FileKind) {
+  if (kind === 'psLyrics') return row.psLyricsHash
+  return kind === 'lyrics' ? row.lyricsHash : row.hash
+}
+
 function publicAudio(row: StoredAudio) {
   const { coverMime, ...metadata } = parseMetadata(row.metadata)
   return {
@@ -52,6 +57,7 @@ function publicAudio(row: StoredAudio) {
     folderId: row.folderId,
     hash: row.hash,
     lyricsHash: row.lyricsHash,
+    psLyricsHash: row.psLyricsHash,
     coverMime
   }
 }
@@ -89,8 +95,8 @@ api.delete('/folder/:id', zParamId, async c => {
       .onConflictDoNothing()
   await db.batch([
     queueKeys(audioTable, 'audio'),
-    ...(['lyrics', 'cover'] as const).map(kind => queueKeys(audioTable, kind)),
-    ...(['audio', 'lyrics', 'cover'] as const).map(kind => queueKeys(audioUploadTable, kind)),
+    ...fileKinds.filter(kind => kind !== 'audio').map(kind => queueKeys(audioTable, kind)),
+    ...fileKinds.map(kind => queueKeys(audioUploadTable, kind)),
     db.delete(audioUploadTable).where(eq(audioUploadTable.folderId, id)),
     db.delete(audioTable).where(eq(audioTable.folderId, id)),
     db.delete(folderTable).where(eq(folderTable.id, id))
@@ -118,7 +124,7 @@ api.post('/upload/check', zValidator('json', checkUploadsDto), async c => {
   const existing = new Map(rows.map(row => [songName(row.filename), row]))
   const pendingNames = new Set(pending.map(row => songName(row.filename)))
   const results = []
-  for (const { hash, lyricsHash, ...metadata } of audios) {
+  for (const { hash, lyricsHash, psLyricsHash, ...metadata } of audios) {
     const row = existing.get(songName(metadata.filename))
     let unchanged =
       !!row &&
@@ -126,22 +132,23 @@ api.post('/upload/check', zValidator('json', checkUploadsDto), async c => {
       !pendingNames.has(songName(metadata.filename)) &&
       row.hash === hash &&
       row.lyricsHash === lyricsHash &&
+      (!psLyricsHash || psLyricsHash === row.psLyricsHash) &&
       row.metadata === JSON.stringify(metadata)
     if (unchanged && row) {
       for (const kind of fileKinds) {
-        if (hasFile(metadata, kind) && !(await c.env.R2.head(objectKey(row.keyPrefix, kind)))) {
+        if (hasFile(metadata, kind, psLyricsHash ?? null) && !(await c.env.R2.head(objectKey(row, kind)))) {
           unchanged = false
           break
         }
       }
     }
-    results.push({ unchanged })
+    results.push(psLyricsHash ? { unchanged, supportsPsLyrics: true } : { unchanged })
   }
   return c.json(results)
 })
 
 api.post('/upload', zValidator('json', createUploadDto), async c => {
-  const { folderId, hash, lyricsHash, ...metadata } = c.req.valid('json')
+  const { folderId, hash, lyricsHash, psLyricsHash: incomingPsHash, ...metadata } = c.req.valid('json')
   const db = c.get('db')
   const folder = await db.select().from(folderTable).where(eq(folderTable.id, folderId)).get()
   if (!folder) throw new HTTPException(404, { message: '文件夹不存在' })
@@ -164,6 +171,7 @@ api.post('/upload', zValidator('json', createUploadDto), async c => {
     queueExpired('audio'),
     queueExpired('lyrics'),
     queueExpired('cover'),
+    queueExpired('psLyrics'),
     db.delete(audioUploadTable).where(expired)
   ])
   const pendingUpload = await db
@@ -177,37 +185,54 @@ api.post('/upload', zValidator('json', createUploadDto), async c => {
       )
     )
     .get()
+  const existing = await db
+    .select()
+    .from(audioTable)
+    .where(and(eq(audioTable.folderId, folderId), eq(songNameSql(audioTable.filename), songName(metadata.filename))))
+    .get()
+  // Absence (including legacy clients) never clears an existing annotation.
+  const psLyricsHash = incomingPsHash ?? existing?.psLyricsHash ?? null
   const serialized = JSON.stringify(metadata)
   if (pendingUpload) {
     const uploaded = JSON.parse(pendingUpload.uploadedFiles) as string[]
     if (uploaded.some(kind => kind.startsWith('writing_')))
       throw new HTTPException(409, { message: '该歌曲正在上传，请稍后重试' })
-    if (pendingUpload.hash !== hash || pendingUpload.lyricsHash !== lyricsHash || pendingUpload.metadata !== serialized)
+    if (
+      pendingUpload.hash !== hash ||
+      pendingUpload.lyricsHash !== lyricsHash ||
+      pendingUpload.psLyricsHash !== psLyricsHash ||
+      pendingUpload.metadata !== serialized
+    )
       throw new HTTPException(409, { message: '该歌曲存在内容不同的未完成上传，请使用原文件完成同步或等待会话过期' })
     // A lost response or a disconnect between requests must not lock out retries.
     // Keep the original session and its per-file claims to prevent concurrent writes.
     const requiredFiles = (JSON.parse(pendingUpload.requiredFiles) as FileKind[]).filter(
       kind => !uploaded.includes(kind)
     )
+    if (!incomingPsHash && requiredFiles.includes('psLyrics'))
+      throw new HTTPException(409, { message: '请使用含音标的设备完成上传' })
     return c.json({ id: pendingUpload.id, unchanged: false, requiredFiles })
   }
   const id = crypto.randomUUID()
-  const existing = await db
-    .select()
-    .from(audioTable)
-    .where(and(eq(audioTable.folderId, folderId), eq(songNameSql(audioTable.filename), songName(metadata.filename))))
-    .get()
   const requiredFiles: FileKind[] = []
   const keyPrefix = existing?.keyPrefix ?? objectPrefix(folder.name, metadata.filename)
   for (const kind of fileKinds) {
-    if (!hasFile(metadata, kind)) continue
+    if (kind === 'psLyrics') {
+      if (
+        incomingPsHash &&
+        (existing?.psLyricsHash !== incomingPsHash || !(await c.env.R2.head(objectKey(existing, kind))))
+      )
+        requiredFiles.push(kind)
+      continue
+    }
+    if (!hasFile(metadata, kind, psLyricsHash)) continue
     const unchanged = kind === 'lyrics' ? lyricsHash === existing?.lyricsHash : hash === existing?.hash
     if (
       existing &&
       !existing.updating &&
       unchanged &&
-      hasFile(parseMetadata(existing.metadata), kind) &&
-      (await c.env.R2.head(objectKey(existing.keyPrefix, kind)))
+      hasFile(parseMetadata(existing.metadata), kind, existing.psLyricsHash) &&
+      (await c.env.R2.head(objectKey(existing, kind)))
     )
       continue
     requiredFiles.push(kind)
@@ -226,6 +251,7 @@ api.post('/upload', zValidator('json', createUploadDto), async c => {
       keyPrefix,
       hash,
       lyricsHash,
+      psLyricsHash,
       createdAt: Date.now()
     })
     .catch(async error => {
@@ -258,7 +284,7 @@ api.put('/upload/:id/:kind', zValidator('param', updateUploadDto), async c => {
     throw new HTTPException(404, { message: '上传不存在或已过期' })
   if (upload.committed) throw new HTTPException(409, { message: '上传已经提交' })
   const metadata = parseMetadata(upload.metadata)
-  if (!hasFile(metadata, kind)) throw new HTTPException(400, { message: '该歌曲未声明此文件' })
+  if (!hasFile(metadata, kind, upload.psLyricsHash)) throw new HTTPException(400, { message: '该歌曲未声明此文件' })
   const length = Number(c.req.header('Content-Length'))
   const body = c.req.raw.body
   if (!body || !Number.isSafeInteger(length) || length <= 0)
@@ -266,7 +292,7 @@ api.put('/upload/:id/:kind', zValidator('param', updateUploadDto), async c => {
   if (length > uploadLimits[kind]) throw new HTTPException(413, { message: '文件超过大小限制' })
   if (kind === 'audio' && metadata.fileSize !== null && length !== metadata.fileSize)
     throw new HTTPException(400, { message: '文件大小与索引不符，请刷新本地列表后重试' })
-  const key = objectKey(upload.keyPrefix, kind)
+  const key = objectKey(upload, kind)
   const required = JSON.parse(upload.requiredFiles) as FileKind[]
   if (!required.includes(kind)) throw new HTTPException(409, { message: '该文件内容未变化，无需上传' })
   const writing = 'writing_' + kind
@@ -283,22 +309,24 @@ api.put('/upload/:id/:kind', zValidator('param', updateUploadDto), async c => {
     .returning({ id: audioUploadTable.id })
     .get()
   if (!claimed) throw new HTTPException(409, { message: '文件已上传或正在上传' })
-  await db
-    .update(audioTable)
-    .set({ updating: 1 })
-    .where(
-      and(eq(audioTable.folderId, upload.folderId), eq(songNameSql(audioTable.filename), songName(upload.filename)))
-    )
+  if (kind !== 'psLyrics')
+    await db
+      .update(audioTable)
+      .set({ updating: 1 })
+      .where(
+        and(eq(audioTable.folderId, upload.folderId), eq(songNameSql(audioTable.filename), songName(upload.filename)))
+      )
   // Fixed objects are overwritten only after marking the published song unavailable.
   const stored = await (async () => {
     const bytes = await readUpload(body, length)
     const checksum = checksumHex(await crypto.subtle.digest('SHA-256', bytes))
+    const contentHash = mediaHash(upload, kind)!
     return c.env.R2.put(key, bytes, {
-      sha256: kind === 'audio' ? upload.hash : kind === 'lyrics' ? upload.lyricsHash! : checksum,
-      customMetadata: { contentHash: kind === 'lyrics' ? upload.lyricsHash! : upload.hash },
+      sha256: kind === 'cover' ? checksum : contentHash,
+      customMetadata: { contentHash },
       httpMetadata: {
         contentType:
-          kind === 'audio' ? 'audio/mpeg' : kind === 'lyrics' ? 'text/plain; charset=utf-8' : metadata.coverMime!
+          kind === 'audio' ? 'audio/mpeg' : kind === 'cover' ? metadata.coverMime! : 'text/plain; charset=utf-8'
       }
     })
   })().catch(async error => {
@@ -338,22 +366,19 @@ api.post('/upload/:id/commit', zParamStringId, async c => {
   if (upload.committed) return c.json({ ok: true })
   if (upload.createdAt < Date.now() - uploadSessionTtlMs) throw new HTTPException(409, { message: '上传已过期' })
   const metadata = parseMetadata(upload.metadata)
-  const audioKey = objectKey(upload.keyPrefix, 'audio')
-  const lyricsKey = hasFile(metadata, 'lyrics') ? objectKey(upload.keyPrefix, 'lyrics') : null
-  const coverKey = hasFile(metadata, 'cover') ? objectKey(upload.keyPrefix, 'cover') : null
+  const kinds = fileKinds.filter(kind => hasFile(metadata, kind, upload.psLyricsHash))
   const uploaded = JSON.parse(upload.uploadedFiles) as FileKind[]
   if ((JSON.parse(upload.requiredFiles) as FileKind[]).some(kind => !uploaded.includes(kind)))
     throw new HTTPException(409, { message: '文件尚未上传完整' })
-  const keys = [audioKey, lyricsKey, coverKey]
-  const objects = await Promise.all(keys.map(key => (key ? c.env.R2.head(key) : null)))
-  if (objects.some((object, index) => keys[index] && !object))
-    throw new HTTPException(409, { message: '文件尚未上传完整' })
+  const keys = kinds.map(kind => objectKey(upload, kind))
+  const objects = await Promise.all(keys.map(key => c.env.R2.head(key)))
+  if (objects.some(object => !object)) throw new HTTPException(409, { message: '文件尚未上传完整' })
   const checksums = objects.map(object => (object?.checksums.sha256 ? checksumHex(object.checksums.sha256) : null))
-  if (checksums[0] !== upload.hash || (metadata.hasLyrics && checksums[1] !== upload.lyricsHash)) {
+  if (kinds.some((kind, i) => kind !== 'cover' && checksums[i] !== mediaHash(upload, kind))) {
     await db.batch([
       db
         .insert(audioGarbageTable)
-        .values(keys.filter((key): key is string => !!key).map(key => ({ key })))
+        .values(keys.map(key => ({ key })))
         .onConflictDoNothing(),
       db.delete(audioUploadTable).where(eq(audioUploadTable.id, id))
     ])
@@ -387,6 +412,7 @@ api.post('/upload/:id/commit', zParamStringId, async c => {
     queueOld('audio'),
     queueOld('lyrics'),
     queueOld('cover'),
+    queueOld('psLyrics'),
     db
       .insert(audioTable)
       .select(
@@ -398,7 +424,8 @@ api.post('/upload/:id/commit', zParamStringId, async c => {
             updating: sql<number>`0`.as('updating'),
             keyPrefix: audioUploadTable.keyPrefix,
             hash: audioUploadTable.hash,
-            lyricsHash: audioUploadTable.lyricsHash
+            lyricsHash: audioUploadTable.lyricsHash,
+            psLyricsHash: audioUploadTable.psLyricsHash
           })
           .from(audioUploadTable)
           .where(
@@ -413,7 +440,9 @@ api.post('/upload/:id/commit', zParamStringId, async c => {
           updating: 0,
           keyPrefix: excludedAudio.keyPrefix,
           hash: excludedAudio.hash,
-          lyricsHash: excludedAudio.lyricsHash
+          lyricsHash: excludedAudio.lyricsHash,
+          // A client without an annotation must not revert one published after its initial lookup.
+          psLyricsHash: uploaded.includes('psLyrics') ? excludedAudio.psLyricsHash : audioTable.psLyricsHash
         }
       }),
     db
@@ -421,7 +450,7 @@ api.post('/upload/:id/commit', zParamStringId, async c => {
       .set({ committed: 1 })
       .where(and(eq(audioUploadTable.id, id), gte(audioUploadTable.createdAt, cutoff)))
   ])
-  if (!results[4].meta.changes) throw new HTTPException(409, { message: '上传已过期，请重新同步' })
+  if (!results[5].meta.changes) throw new HTTPException(409, { message: '上传已过期，请重新同步' })
   return c.json({ ok: true })
 })
 
@@ -444,10 +473,11 @@ api.get('/audio/:id', zParamId, zValidator('query', audioQueryDto), async c => {
   const row = await c.get('db').select().from(audioTable).where(eq(audioTable.id, id)).get()
   if (!row) throw new HTTPException(404, { message: '歌曲不存在' })
   if (row.updating) throw new HTTPException(409, { message: '歌曲更新尚未完成，请重新同步' })
-  const expectedHash = kind === 'lyrics' ? row.lyricsHash : row.hash
+  const expectedHash = mediaHash(row, kind)
   if (hash && hash !== expectedHash) throw new HTTPException(409, { message: '歌曲已更新，请刷新网络列表' })
-  if (!hasFile(parseMetadata(row.metadata), kind)) throw new HTTPException(404, { message: '文件不存在' })
-  const key = objectKey(row.keyPrefix, kind)
+  if (!hasFile(parseMetadata(row.metadata), kind, row.psLyricsHash))
+    throw new HTTPException(404, { message: '文件不存在' })
+  const key = objectKey(row, kind)
   const object = await c.env.R2.get(key)
   if (!object) throw new HTTPException(404, { message: '文件不存在' })
   if (object.customMetadata?.contentHash !== expectedHash)

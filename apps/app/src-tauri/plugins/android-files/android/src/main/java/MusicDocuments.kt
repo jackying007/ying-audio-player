@@ -6,13 +6,21 @@ import java.io.OutputStream
 data class MusicDocument(val uri: String, val name: String, val size: Long?)
 
 object MusicDocuments {
-    fun songs(entries: List<MusicDocument>): List<Pair<MusicDocument, MusicDocument?>> {
-        val names = entries.associateBy { it.name }
-        return entries.filter { it.name.endsWith(".mp3", ignoreCase = true) }.map { song ->
+    data class Song(val audio: MusicDocument, val lyrics: MusicDocument?, val psLyrics: MusicDocument?)
+
+    fun songs(entries: List<MusicDocument>): List<Song> {
+        val audio = entries.filter { it.name.endsWith(".mp3", ignoreCase = true) }
+        val stems = audio.map { it.name.dropLast(4) }.toSet()
+        val lyrics = mutableMapOf<String, MusicDocument>()
+        for (file in entries) {
+            if (!file.name.endsWith(".lrc", ignoreCase = true)) continue
+            val stem = file.name.dropLast(4)
+            if (stem !in lyrics || file.name.endsWith(".lrc")) lyrics[stem] = file
+        }
+        return audio.map { song ->
             val stem = song.name.dropLast(4)
-            song to (names[stem + ".lrc"] ?: entries.firstOrNull {
-                it.name.endsWith(".lrc", ignoreCase = true) && it.name.dropLast(4) == stem
-            })
+            val psStem = "$stem.ps"
+            Song(song, lyrics[stem], if (psStem in stems) null else lyrics[psStem])
         }
     }
 

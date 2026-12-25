@@ -33,7 +33,12 @@ const fileKind = z.enum(fileKinds).optional().catch(undefined)
 export const createFolderDto = z.object({ name: fileName })
 
 export const createUploadDto = audioMetadata
-  .extend({ folderId: z.number().int().positive(), hash: fileHash, lyricsHash: fileHash.nullable() })
+  .extend({
+    folderId: z.number().int().positive(),
+    hash: fileHash,
+    lyricsHash: fileHash.nullable(),
+    psLyricsHash: fileHash.nullish()
+  })
   .refine(value => value.hasLyrics === (value.lyricsHash !== null), '歌词 hash 与歌词声明不一致')
 export const updateUploadDto = stringIdDto.extend({ kind: fileKind })
 export const checkUploadsDto = z.object({
@@ -41,7 +46,7 @@ export const checkUploadsDto = z.object({
   audios: z
     .array(
       audioMetadata
-        .extend({ hash: fileHash, lyricsHash: fileHash.nullable() })
+        .extend({ hash: fileHash, lyricsHash: fileHash.nullable(), psLyricsHash: fileHash.nullish() })
         .refine(value => value.hasLyrics === (value.lyricsHash !== null), '歌词 hash 与歌词声明不一致')
     )
     .min(1)

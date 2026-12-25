@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { usesNativePlayback } from '@/lib/native-platform'
+import { loadPsLyrics } from '@/lib/ps-lyrics'
+import { useNetworkSettings } from './network-settings'
 import { playModes } from '@/lib/playback-queue'
 import { useAppStore } from './app-store'
 import { createDesktopPlayback } from './desktop-playback'
@@ -23,6 +25,9 @@ export type AudioInfo = {
   filename?: string
   hash?: string
   lyricsHash?: string | null
+  hasPsLyrics?: boolean
+  psLyricsHash?: string | null
+  psLrcLink?: string
   folderName?: string
   coverLink?: string
   id: number
@@ -46,6 +51,7 @@ export type AudioStore = {
   isLoading: boolean
   currentAudioInfo?: AudioInfo
   currentLrc?: string
+  currentPsLrc?: string
   duration?: number
   currentTime?: number
   audioList: AudioInfo[]
@@ -78,6 +84,51 @@ const playbackStore: PlaybackStore = { useAudioStore, PlayState, ShowMode }
 const nativePlayback = usesNativePlayback ? createNativePlayback(playbackStore) : undefined
 const backend = nativePlayback ?? createDesktopPlayback(playbackStore)
 
+// Native snapshots recreate song objects on every state change. Only reload the
+// independent sidecar when its identity changes or the local index is refreshed.
+let annotationRequest: AbortController | undefined
+function refreshPsLyrics(audio?: AudioInfo) {
+  annotationRequest?.abort()
+  annotationRequest = undefined
+  if (useAudioStore.getState().currentPsLrc !== undefined) useAudioStore.setState({ currentPsLrc: undefined })
+  if (!audio?.hasPsLyrics) return
+  const controller = new AbortController()
+  annotationRequest = controller
+  void loadPsLyrics(audio, controller.signal)
+    .then(currentPsLrc => {
+      if (!controller.signal.aborted) useAudioStore.setState({ currentPsLrc })
+    })
+    .catch(() => {
+      // Optional sidecar: leave the original available without changing the preference.
+    })
+    .finally(() => {
+      if (annotationRequest === controller) annotationRequest = undefined
+    })
+}
+
+useAudioStore.subscribe((state, previousState) => {
+  const audio = state.currentAudioInfo
+  const previous = previousState.currentAudioInfo
+  const retry =
+    audio?.hasPsLyrics && !annotationRequest && !state.currentPsLrc && state.isLoading && !previousState.isLoading
+  if (
+    retry ||
+    audio?.id !== previous?.id ||
+    audio?.source !== previous?.source ||
+    audio?.hasPsLyrics !== previous?.hasPsLyrics ||
+    audio?.psLrcLink !== previous?.psLrcLink
+  ) {
+    refreshPsLyrics(audio)
+  }
+})
+useNetworkSettings.subscribe((settings, previous) => {
+  if (
+    useAudioStore.getState().currentAudioInfo?.source === 'network' &&
+    (settings.serverUrl !== previous.serverUrl || settings.token !== previous.token)
+  )
+    refreshPsLyrics()
+})
+
 export function initAudioPlayback() {
   backend.init()
 }
@@ -104,13 +155,27 @@ export function cyclePlayMode() {
 }
 
 export function updatePlaybackFolder(folderId: number, source: 'local' | 'network', audios: AudioInfo[]) {
+  const player = useAudioStore.getState()
+  const current = player.currentAudioInfo
+  const active = current?.folderId === folderId && (current.source ?? 'local') === source
+  if (
+    active &&
+    source === 'local' &&
+    current.hasPsLyrics &&
+    audios.some(item => item.id === current.id && item.hasPsLyrics)
+  ) {
+    refreshPsLyrics(current)
+  }
   if (nativePlayback) {
     nativePlayback.updatePlaybackFolder(folderId, source, audios)
     return
   }
-  const player = useAudioStore.getState()
-  if (player.playlistFolderId === folderId && (player.currentAudioInfo?.source ?? 'local') === source) {
-    const currentAudioInfo = audios.find(audio => audio.id === player.currentAudioInfo?.id) ?? player.currentAudioInfo
-    useAudioStore.setState({ audioList: audios, currentAudioInfo })
-  }
+  const matches = (item: AudioInfo) => item.folderId === folderId && (item.source ?? 'local') === source
+  if (!active && !player.audioList.some(matches)) return
+  const byId = new Map(audios.map(audio => [audio.id, audio]))
+  const audioList =
+    player.playlistFolderId === folderId && active
+      ? audios
+      : player.audioList.map(item => (matches(item) ? (byId.get(item.id) ?? item) : item))
+  useAudioStore.setState({ audioList, currentAudioInfo: active ? (byId.get(current.id) ?? current) : current })
 }

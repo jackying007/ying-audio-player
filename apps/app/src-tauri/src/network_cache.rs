@@ -90,6 +90,7 @@ pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .invoke_handler(tauri::generate_handler![
             #![plugin(network_cache)]
             read_cache,
+            ps_lyrics_cache,
             save_cache,
             begin_cache_write,
             write_cache_chunk,
@@ -97,6 +98,72 @@ pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             abort_cache_write
         ])
         .build()
+}
+
+// Separate from the MP3/LRC pair so a new annotation never invalidates the audio.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PsLyricsKey {
+    pub connection: String,
+    pub audio_id: u64,
+    pub hash: String,
+}
+
+impl PsLyricsKey {
+    fn access(&self, root: &Path, data: Option<Vec<u8>>) -> Result<Vec<u8>> {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        if !valid_hash(&self.connection) || self.audio_id == 0 || !valid_hash(&self.hash) {
+            return Err("无效的音标缓存标识".into());
+        }
+        let dir = entry_directory(root, "annotations", data.is_some())?;
+        // Avoid collisions with the original lyrics of a song named A.ps.mp3.
+        let path = dir.join(format!("{}-{}.ps-cache", self.connection, self.audio_id));
+        let saving = data.is_some();
+        let bytes = match data {
+            Some(bytes) => bytes,
+            None => {
+                if file_size(&path).is_none_or(|n| n > 1024 * 1024) {
+                    return Err("无音标缓存".into());
+                }
+                fs::read(&path).map_err(|e| e.to_string())?
+            }
+        };
+        if bytes.is_empty()
+            || bytes.len() > 1024 * 1024
+            || format!("{:x}", Sha256::digest(&bytes)) != self.hash
+        {
+            return Err("音标缓存校验失败".into());
+        }
+        if saving {
+            let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+            file.write_all(&bytes).map_err(|e| e.to_string())?;
+            file.persist(path).map_err(|e| e.to_string())?;
+            return Ok(Vec::new());
+        }
+        Ok(bytes)
+    }
+
+    pub(crate) async fn cached(
+        &self,
+        app: &tauri::AppHandle,
+        data: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let root = cache_root(app)?;
+        let key = self.clone();
+        tauri::async_runtime::spawn_blocking(move || key.access(&root, data))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+}
+
+#[tauri::command]
+async fn ps_lyrics_cache(
+    app: tauri::AppHandle,
+    key: PsLyricsKey,
+    data: Option<Vec<u8>>,
+) -> Result<tauri::ipc::Response> {
+    key.cached(&app, data).await.map(tauri::ipc::Response::new)
 }
 
 fn safe_name(value: &str) -> String {
@@ -641,6 +708,26 @@ mod tests {
         for invalid in [vec![], vec![1, 2, 3], vec![255; 4], vec![10, 0, 0, 0, b'{']] {
             assert!(save_payload(&fixture.root(), invalid).is_err());
         }
+    }
+
+    #[test]
+    fn annotations_are_isolated_and_validated_independently() {
+        use sha2::{Digest, Sha256};
+        let fixture = Fixture::new();
+        let bytes = b"[00:01]example".to_vec();
+        let mut key = PsLyricsKey {
+            connection: "a".repeat(64),
+            audio_id: 42,
+            hash: format!("{:x}", Sha256::digest(&bytes)),
+        };
+        key.access(&fixture.root(), Some(bytes.clone())).unwrap();
+        assert_eq!(key.access(&fixture.root(), None).unwrap(), bytes);
+        key.connection = "b".repeat(64);
+        assert!(key.access(&fixture.root(), None).is_err());
+        key.connection = "a".repeat(64);
+        key.hash = "c".repeat(64);
+        assert!(key.access(&fixture.root(), None).is_err());
+        assert!(key.access(&fixture.root(), Some(bytes)).is_err());
     }
 
     #[test]

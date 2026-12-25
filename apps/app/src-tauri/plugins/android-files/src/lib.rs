@@ -15,6 +15,7 @@ pub struct Document {
     pub name: String,
     pub size: Option<i64>,
     pub lyrics_uri: Option<String>,
+    pub ps_lyrics_uri: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Directory {
