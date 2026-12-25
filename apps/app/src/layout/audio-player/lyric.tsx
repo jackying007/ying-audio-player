@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { dayjs } from '@/lib/dayjs'
 import { useAudioStore, ShowMode, setCurrentTime } from '@/store/audio-store'
+import { LyricText } from './lyric-text'
 
 export function Lyric() {
   const showMode = useAudioStore(state => state.showMode)
@@ -103,7 +104,7 @@ export function Lyric() {
               }}
             >
               {text.map((str, j) => (
-                <div key={j}>{str}</div>
+                <LyricText key={j} text={str} showPs={showPs} />
               ))}
             </div>
             <Separator
