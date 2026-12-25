@@ -1,5 +1,5 @@
 import { isIOS } from '@/lib/platform'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Pause,
   Play,
@@ -42,17 +42,17 @@ const playModeDetails = {
 
 export function Controller() {
   const isMobile = useIsMobile()
-  const currentAudioInfo = useAudioStore(state => state.currentAudioInfo)
-  const playState = useAudioStore(state => state.playState)
+  const audioName = useAudioStore(state => state.currentAudioInfo?.name)
+  const playing = useAudioStore(state => state.playState === PlayState.Playing)
   const duration = useAudioStore(state => state.duration)
   const currentTime = useAudioStore(state => state.currentTime)
   const volume = useAppStore(state => state.volume)
+  const VolumeIcon = volume > 0.7 ? Volume2 : volume > 0.35 ? Volume1 : volume > 0 ? Volume : VolumeX
   const playMode = useAppStore(state => state.playMode)
   const { icon: PlayModeIcon, label: playModeLabel } = playModeDetails[playMode]
   const showMode = useAudioStore(state => state.showMode)
   const error = useAudioStore(state => state.error)
   const warning = useAudioStore(state => state.warning)
-  const volumeSliderValue = useMemo(() => [volume], [volume])
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false)
   const volumeCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearVolumeCloseTimer = () => {
@@ -70,18 +70,14 @@ export function Controller() {
     volumeCloseTimerRef.current = setTimeout(() => setVolumePopoverOpen(false), 200)
   }
   useEffect(() => () => clearVolumeCloseTimer(), [])
-  const VolumeIcon = useMemo(() => {
-    if (volume > 0.7) return Volume2
-    if (volume > 0.35) return Volume1
-    if (volume > 0) return Volume
-    return VolumeX
-  }, [volume])
 
-  const isCurrentTimeSliderMovingRef = useRef(false)
-  const [currentTimeSliderValue, setCurrentTimeSliderValue] = useState([0])
+  const dragging = useRef(false)
+  const [seekTime, setSeekTime] = useState<number>()
+  const displayedTime = seekTime ?? currentTime ?? 0
+  // Keep the seek preview until playback reports its next position.
   useEffect(() => {
-    if (currentTime === undefined || isCurrentTimeSliderMovingRef.current) return
-    setCurrentTimeSliderValue([currentTime])
+    if (currentTime === undefined || dragging.current) return
+    setSeekTime(undefined)
   }, [currentTime])
 
   return (
@@ -96,20 +92,27 @@ export function Controller() {
       )}
     >
       <Slider
-        value={currentTimeSliderValue}
+        value={[displayedTime]}
         max={duration}
         step={1}
-        onPointerDown={() => (isCurrentTimeSliderMovingRef.current = true)}
-        onPointerUp={() => (isCurrentTimeSliderMovingRef.current = false)}
-        onValueChange={val => setCurrentTimeSliderValue(val)}
-        onValueCommit={val => setCurrentTime(val[0])}
+        onPointerDown={() => {
+          dragging.current = true
+          setSeekTime(displayedTime)
+        }}
+        onPointerUp={() => (dragging.current = false)}
+        onPointerCancel={() => {
+          dragging.current = false
+          setSeekTime(undefined)
+        }}
+        onValueChange={([time]) => setSeekTime(time)}
+        onValueCommit={([time]) => setCurrentTime(time)}
       />
 
       <div className="p-4 h-full flex items-center justify-between">
         <div className="min-w-0 flex-1 truncate">
-          <div>{currentAudioInfo?.name}</div>
+          <div>{audioName}</div>
           <div className="text-sm tabular-nums">
-            {dayjs.duration(currentTimeSliderValue[0], 'seconds').format('mm:ss')}/
+            {dayjs.duration(displayedTime, 'seconds').format('mm:ss')}/
             {duration && dayjs.duration(duration, 'seconds').format('mm:ss')}
           </div>
           {error && (
@@ -129,7 +132,7 @@ export function Controller() {
             <SkipBack className="w-6 h-6" />
           </Button>
           <Button variant="outline" size="icon-sm" onClick={togglePauseOrPlay}>
-            {playState === PlayState.Playing ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6" />}
+            {playing ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6" />}
           </Button>
           <Button variant="outline" size="icon-sm" onClick={playNextAudio}>
             <SkipForward className="w-6 h-6" />
@@ -168,7 +171,7 @@ export function Controller() {
                 <Slider
                   orientation="vertical"
                   className="h-24 data-vertical:min-h-24"
-                  value={volumeSliderValue}
+                  value={[volume]}
                   max={1}
                   step={0.01}
                   onValueChange={val => setVolume(val[0])}

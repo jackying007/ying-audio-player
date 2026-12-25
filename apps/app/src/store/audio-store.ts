@@ -67,10 +67,7 @@ export const useAudioStore = create<AudioStore>(() => ({
   audioList: []
 }))
 
-export const usePlayerOpen = () => {
-  const showMode = useAudioStore(state => state.showMode)
-  return showMode !== ShowMode.Hide
-}
+export const usePlayerOpen = () => useAudioStore(state => state.showMode !== ShowMode.Hide)
 
 export type PlaybackStore = {
   useAudioStore: typeof useAudioStore

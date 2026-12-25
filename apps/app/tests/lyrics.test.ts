@@ -19,6 +19,18 @@ test('switching timelines keeps raw readings and translations at the current pos
   expect(activeLine(original, 1)).toBe(-1)
 })
 
+test('the active line follows timestamp boundaries and backward seeks', () => {
+  const lines = parseLyrics('[00:09]last\n[00:01]first\n[00:04.25]middle')
+  expect(activeLine([], 1)).toBe(-1)
+  expect(activeLine(lines)).toBe(-1)
+  expect(activeLine(lines, Number.NaN)).toBe(-1)
+  expect(activeLine(lines, 0)).toBe(-1)
+  expect(activeLine(lines, 4.24)).toBe(0)
+  expect(activeLine(lines, 4.25)).toBe(1)
+  expect(activeLine(lines, 100)).toBe(2)
+  expect(activeLine(lines, 1)).toBe(0)
+})
+
 test('a missing or unreadable version falls back without overriding the preference', () => {
   const original = parseLyrics('[00:10][00:03]line')
   const ps = parseLyrics('[00:04]a(b)')

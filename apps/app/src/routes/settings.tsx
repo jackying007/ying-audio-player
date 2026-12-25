@@ -10,6 +10,15 @@ import { normalizeServerUrl, useNetworkSettings } from '@/store/network-settings
 import { loadNetworkFolders } from '@/store/network-audio-store'
 
 export const Route = createFileRoute('/settings')({ component: SettingsPage })
+
+function saveNetworkSettings(serverUrl: string, token: string) {
+  const normalized = normalizeServerUrl(serverUrl)
+  const key = token.trim()
+  if (normalized && !key) throw new Error('请输入共享密钥')
+  useNetworkSettings.setState({ serverUrl: normalized, token: key })
+  return normalized
+}
+
 function SettingsPage() {
   const config = useNetworkSettings()
   const [serverUrl, setServerUrl] = useState(config.serverUrl)
@@ -21,9 +30,7 @@ function SettingsPage() {
         onSubmit={event => {
           event.preventDefault()
           try {
-            const normalized = normalizeServerUrl(serverUrl)
-            if (normalized && !token.trim()) throw new Error('请输入共享密钥')
-            useNetworkSettings.setState({ serverUrl: normalized, token: token.trim() })
+            const normalized = saveNetworkSettings(serverUrl, token)
             setServerUrl(normalized)
             toast.success('设置已保存')
             if (normalized) void loadNetworkFolders()

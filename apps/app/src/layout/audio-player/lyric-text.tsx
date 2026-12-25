@@ -1,4 +1,3 @@
-import { memo } from 'react'
 import { parseLyricAnnotation, type LyricPart } from '@/lib/lyric-annotation'
 
 function renderParts(parts: LyricPart[]): React.ReactNode {
@@ -14,10 +13,10 @@ function renderParts(parts: LyricPart[]): React.ReactNode {
   )
 }
 
-export const LyricText = memo(function LyricText({ text, showPs }: { text: string; showPs: boolean }) {
+export function LyricText({ text, showPs }: { text: string; showPs: boolean }) {
   return showPs ? (
     <div className="wrap-anywhere whitespace-pre-wrap">{renderParts(parseLyricAnnotation(text))}</div>
   ) : (
     <div>{text}</div>
   )
-})
+}

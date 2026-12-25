@@ -11,7 +11,7 @@ export default defineConfig(() => ({
   resolve: {
     tsconfigPaths: true
   },
-  plugins: [tanstackRouter({ target: 'react', autoCodeSplitting: true }), react(), tailwindcss()],
+  plugins: [tanstackRouter({ target: 'react', autoCodeSplitting: true }), react({ compiler: true }), tailwindcss()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

@@ -4,7 +4,7 @@
 
 Bun workspace + Turborepo，包含 Tauri 桌面/Android/iOS 播放器和 Cloudflare 音乐服务。本地播放独立可用；网络功能提供文件夹同步、增量上传和播放。功能与启动说明统一维护在本文件。
 
-- `apps/app`：Tauri 2、React 19、TypeScript、Vite、TanStack Router、Zustand、Tailwind CSS 4、shadcn/Radix。
+- `apps/app`：Tauri 2、React 19、React Compiler、TypeScript、Vite、TanStack Router、Zustand、Tailwind CSS 4、shadcn/Radix。
 - 本地索引：`apps/app/src-tauri/src/local_audio.rs`；IPC：`src/lib/local-audio.ts`；文件夹与扫描：`src/store/app-store.ts`、`local-audio-store.ts`。
 - 播放：`src/store/audio-store.ts`、`src/lib/playback-queue.ts`、`src/layout/audio-player`；共用歌曲列表：`src/routes/-shared/audio-list.tsx`。
 - 网络：`src/lib/network-audio.ts`、`network-cache.ts`、`file-hash.ts`、`src/store/network-audio-store.ts`、`network-settings.ts`；磁盘缓存：`src-tauri/src/network_cache.rs`；页面：`src/routes/local`、`network`、`settings.tsx`。
@@ -12,6 +12,7 @@ Bun workspace + Turborepo，包含 Tauri 桌面/Android/iOS 播放器和 Cloudfl
 
 ## 组件放置约定
 
+- App 开发和生产构建都在 `vite.config.ts` 中通过 `react({ compiler: true })` 启用 Oxc 版 React Compiler（`oxc-transform-react`）。优先直接写计算和回调，避免例行添加 `memo`、`useMemo`、`useCallback`。Effect 依赖尽量使用实际业务值，避免依赖编译器缓存的对象引用。
 - 新增业务组件放在 `apps/app/src/routes` 下，与对应页面就近维护；页面专用组件放在对应路由的 `-` 前缀目录中，跨页面共用的业务组件放在 `src/routes/-shared`，避免被 TanStack Router 识别为路由。
 - `apps/app/src/components` 仅放与业务无关的通用组件和 UI 基础组件，不放业务组件；歌曲列表 `audio-list`、歌曲封面 `audio-cover` 等属于业务组件。
 - 业务界面优先复用 `apps/app/src/components/ui` 中已有的 UI 组件及其样式变体，例如按钮使用 `Button`；已有组件能满足需求时，不直接使用原生 HTML 元素手写同类控件及交互样式。缺少通用能力时先扩展 UI 基础组件，再由业务组件组合使用。

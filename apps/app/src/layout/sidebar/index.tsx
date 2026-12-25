@@ -44,7 +44,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const [playAllError, setPlayAllError] = useState<string>()
   const playAllPending = useRef(false)
   const [playingAllNetwork, setPlayingAllNetwork] = useState(false)
-  const [networkPlayAllError, setNetworkPlayAllError] = useState<{ message: string; signal: AbortSignal }>()
+  const [networkPlayAllError, setNetworkPlayAllError] = useState<string>()
   const networkPlayAllPending = useRef(false)
   const networkFolders = useNetworkAudioStore(state => state.folders)
   const networkLoading = useNetworkAudioStore(state => state.loading)
@@ -52,7 +52,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const serverUrl = useNetworkSettings(state => state.serverUrl)
   const token = useNetworkSettings(state => state.token)
   useEffect(() => {
-    if (serverUrl && token) void loadNetworkFolders()
+    if (!serverUrl || !token) return
+    const signal = connectionSignal()
+    const clearError = () => setNetworkPlayAllError(undefined)
+    signal.addEventListener('abort', clearError)
+    void loadNetworkFolders()
+    return () => signal.removeEventListener('abort', clearError)
   }, [serverUrl, token])
 
   async function handlePlayAll() {
@@ -64,10 +69,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       await playAllLocalAudios()
     } catch (error) {
       setPlayAllError(error instanceof Error ? error.message : String(error))
-    } finally {
-      playAllPending.current = false
-      setPlayingAll(false)
     }
+    playAllPending.current = false
+    setPlayingAll(false)
   }
 
   async function handlePlayAllNetwork() {
@@ -79,12 +83,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     try {
       await playAllNetworkAudios()
     } catch (error) {
-      if (!signal.aborted)
-        setNetworkPlayAllError({ message: error instanceof Error ? error.message : String(error), signal })
-    } finally {
-      networkPlayAllPending.current = false
-      setPlayingAllNetwork(false)
+      if (!signal.aborted) setNetworkPlayAllError(error instanceof Error ? error.message : String(error))
     }
+    networkPlayAllPending.current = false
+    setPlayingAllNetwork(false)
   }
 
   return (
@@ -174,9 +176,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 >
                   {networkLoading ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
                 </Button>
-                {networkPlayAllError && !networkPlayAllError.signal.aborted && (
+                {networkPlayAllError && (
                   <p role="alert" className="px-2 py-1 text-sm text-destructive break-all md:text-xs">
-                    {networkPlayAllError.message}
+                    {networkPlayAllError}
                   </p>
                 )}
                 <CollapsibleContent>

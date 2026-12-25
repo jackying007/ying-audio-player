@@ -26,8 +26,9 @@ export function AudioList({
   onRowContextMenu?: (target: AudioMenuTarget) => void
   syncingAudioId?: number
 }) {
-  const current = useAudioStore(state => state.currentAudioInfo)
-  const playState = useAudioStore(state => state.playState)
+  const currentId = useAudioStore(state => state.currentAudioInfo?.id)
+  const currentSource = useAudioStore(state => state.currentAudioInfo?.source ?? 'local')
+  const playing = useAudioStore(state => state.playState === PlayState.Playing)
   const isLoading = useAudioStore(state => state.isLoading)
   return (
     <div className="flex-1 h-1 overflow-x-hidden overflow-y-auto">
@@ -39,7 +40,7 @@ export function AudioList({
         <div className="text-xs text-muted-foreground">时长大小</div>
       </div>
       {audios.map((audio, index) => {
-        const active = current?.id === audio.id && (current?.source ?? 'local') === (audio.source ?? 'local')
+        const active = currentId === audio.id && currentSource === (audio.source ?? 'local')
         return (
           <div
             key={audio.link}
@@ -61,7 +62,7 @@ export function AudioList({
                   <AudioLines
                     className={cn(
                       'size-5 text-primary [&_path]:origin-center [&_path]:transform-fill [&_path]:animate-wave [&_path:nth-child(2)]:[animation-delay:-0.3s] [&_path:nth-child(3)]:[animation-delay:-0.5s] [&_path:nth-child(4)]:[animation-delay:-0.7s] [&_path:nth-child(5)]:[animation-delay:-0.2s]',
-                      playState !== PlayState.Playing && '[&_path]:[animation-play-state:paused]'
+                      !playing && '[&_path]:[animation-play-state:paused]'
                     )}
                   />
                 ) : (

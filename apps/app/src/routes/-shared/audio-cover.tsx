@@ -5,6 +5,16 @@ import { getNetworkCover } from '@/lib/network-cover'
 import { localAudio } from '@/lib/local-audio'
 import { useNetworkSettings } from '@/store/network-settings'
 
+async function loadCover(audio: AudioInfo) {
+  if (audio.source === 'network') {
+    if (!audio.coverLink) throw new Error('歌曲封面地址不存在')
+    return getNetworkCover(audio, audio.coverLink)
+  }
+  const cover = await localAudio.getCover(audio.id)
+  if (!cover) throw new Error('歌曲封面不存在')
+  return new Blob([new Uint8Array(cover.data)], { type: cover.mime })
+}
+
 export function AudioCover({ audio }: { audio: AudioInfo }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [result, setResult] = useState<{
@@ -24,15 +34,7 @@ export function AudioCover({ audio }: { audio: AudioInfo }) {
     let objectUrl: string | undefined
     async function load() {
       try {
-        let blob: Blob
-        if (audio.source === 'network') {
-          if (!audio.coverLink) throw new Error('歌曲封面地址不存在')
-          blob = await getNetworkCover(audio, audio.coverLink)
-        } else {
-          const cover = await localAudio.getCover(audio.id)
-          if (!cover) throw new Error('歌曲封面不存在')
-          blob = new Blob([new Uint8Array(cover.data)], { type: cover.mime })
-        }
+        const blob = await loadCover(audio)
         if (disposed) return
         objectUrl = URL.createObjectURL(blob)
         setResult({ audio, token, serverUrl, url: objectUrl })

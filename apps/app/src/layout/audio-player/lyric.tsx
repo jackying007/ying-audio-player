@@ -1,5 +1,5 @@
 import { isIOS } from '@/lib/platform'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useAppStore } from '@/store/app-store'
 import { activeLine, parseLyrics, selectLyrics } from '@/lib/lyrics'
@@ -10,16 +10,19 @@ import { dayjs } from '@/lib/dayjs'
 import { useAudioStore, ShowMode, setCurrentTime } from '@/store/audio-store'
 import { LyricText } from './lyric-text'
 
+function useLyricTrack(source: 'currentLrc' | 'currentPsLrc') {
+  const content = useAudioStore(state => state[source])
+  return { content, lines: parseLyrics(content) }
+}
+
 export function Lyric() {
   const showMode = useAudioStore(state => state.showMode)
-  const currentTime = useAudioStore(state => state.currentTime)
-  const currentLrc = useAudioStore(state => state.currentLrc)
-  const currentPsLrc = useAudioStore(state => state.currentPsLrc)
+  const original = useLyricTrack('currentLrc')
+  const annotated = useLyricTrack('currentPsLrc')
   const preferPsLyrics = useAppStore(state => state.preferPsLyrics)
-  const original = useMemo(() => parseLyrics(currentLrc), [currentLrc])
-  const annotated = useMemo(() => parseLyrics(currentPsLrc), [currentPsLrc])
-  const { lines, showPs } = selectLyrics(original, annotated, preferPsLyrics)
-  const current = activeLine(lines, currentTime)
+  const { lines, showPs } = selectLyrics(original.lines, annotated.lines, preferPsLyrics)
+  const content = showPs ? annotated.content : original.content
+  const current = useAudioStore(state => activeLine(lines, state.currentTime))
   const lrcDivMapRef = useRef(new Map<number, HTMLDivElement>())
   const scrollWrapRef = useRef<HTMLDivElement>(null)
 
@@ -49,16 +52,17 @@ export function Lyric() {
     apiScrollFlagClearTimer.current = setTimeout(() => (apiScrollFlag.current = false), 50)
   }
 
-  const previousLines = useRef<typeof lines>([])
+  const previousLyrics = useRef<{ content?: string; showPs: boolean }>(null)
   useLayoutEffect(() => {
-    const changed = previousLines.current !== lines
-    previousLines.current = lines
+    const previous = previousLyrics.current
+    const changed = !previous || previous.content !== content || previous.showPs !== showPs
     if (changed) {
+      previousLyrics.current = { content, showPs }
       clearTimeout(userScrollFlagClearTimer.current)
       userScrollFlag.current = false
     }
     if (!userScrollFlag.current) scrollToLine(current, changed ? 'instant' : 'smooth')
-  }, [lines, current])
+  }, [content, showPs, current])
 
   useEffect(
     () => () => {
@@ -126,7 +130,7 @@ export function Lyric() {
         ))}
         <div className="h-[50svh]" />
       </div>
-      {original.length > 0 && annotated.length > 0 && (
+      {original.lines.length > 0 && annotated.lines.length > 0 && (
         <div
           role="group"
           aria-label="歌词显示"

@@ -23,9 +23,14 @@ export function selectLyrics(original: LyricLine[], annotated: LyricLine[], pref
 }
 
 export function activeLine(lines: LyricLine[], currentTime?: number) {
-  if (currentTime === undefined) return -1
-  for (let i = lines.length - 1; i >= 0; --i) {
-    if (lines[i].time <= currentTime) return i
+  if (currentTime === undefined || Number.isNaN(currentTime)) return -1
+  // parseLyrics sorts timestamps. Find the first line after the playhead.
+  let low = 0
+  let high = lines.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (lines[mid].time <= currentTime) low = mid + 1
+    else high = mid
   }
-  return -1
+  return low - 1
 }

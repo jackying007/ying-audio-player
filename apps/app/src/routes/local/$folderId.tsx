@@ -44,23 +44,21 @@ function LocalDetailPage() {
     void loadFolderAudios(folderId)
   }, [folderId])
 
-  async function handleRemove() {
+  function handleRemove() {
     if (!folder || confirming || busy || removing || entry?.refreshing || sync?.running) return
     setConfirming(true)
-    try {
-      const accepted = await confirm(
-        `确定移除文件夹“${folder.name}”？仅移除导入记录和歌曲索引，磁盘原文件及已同步的云端歌曲会保留，可随时重新导入。`,
-        { title: '删除本地文件夹', kind: 'warning', okLabel: '移除', cancelLabel: '取消' }
-      )
-      if (!accepted || !(await removeLocalFolder(folder.id))) return
-      if (router.state.location.pathname === `/local/${folder.id}`) {
-        await navigate({ to: '/local', replace: true })
-      }
-    } catch (error) {
-      toast.error(`移除失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      setConfirming(false)
-    }
+    return confirm(
+      `确定移除文件夹“${folder.name}”？仅移除导入记录和歌曲索引，磁盘原文件及已同步的云端歌曲会保留，可随时重新导入。`,
+      { title: '删除本地文件夹', kind: 'warning', okLabel: '移除', cancelLabel: '取消' }
+    )
+      .then(async accepted => {
+        if (!accepted || !(await removeLocalFolder(folder.id))) return
+        if (router.state.location.pathname === `/local/${folder.id}`) {
+          await navigate({ to: '/local', replace: true })
+        }
+      })
+      .catch(error => toast.error(`移除失败：${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => setConfirming(false))
   }
 
   if (!entry || (entry.loading && !entry.audios)) return <PageLoading />

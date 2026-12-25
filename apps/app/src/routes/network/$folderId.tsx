@@ -38,24 +38,22 @@ function NetworkFolderPage() {
     if (serverUrl && token) void loadNetworkAudios(folderId)
   }, [folderId, serverUrl, token])
 
-  async function handleRemove() {
+  function handleRemove() {
     if (!folder || confirming || removing || syncing) return
     const signal = connectionSignal()
     setConfirming(true)
-    try {
-      const accepted = await confirm(
-        `确定删除网络文件夹“${folder.name}”？云端文件夹及其中全部音频、歌词、封面和上传暂存资源将被删除，无法恢复。本地原始文件和已下载的磁盘缓存会保留。`,
-        { title: '删除网络文件夹', kind: 'warning', okLabel: '删除', cancelLabel: '取消' }
-      )
-      if (!accepted || signal.aborted || !(await removeNetworkFolder(folder.id))) return
-      if (router.state.location.pathname === `/network/${folder.id}`) {
-        await navigate({ to: '/network', replace: true })
-      }
-    } catch (error) {
-      toast.error(`删除失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      setConfirming(false)
-    }
+    return confirm(
+      `确定删除网络文件夹“${folder.name}”？云端文件夹及其中全部音频、歌词、封面和上传暂存资源将被删除，无法恢复。本地原始文件和已下载的磁盘缓存会保留。`,
+      { title: '删除网络文件夹', kind: 'warning', okLabel: '删除', cancelLabel: '取消' }
+    )
+      .then(async accepted => {
+        if (!accepted || signal.aborted || !(await removeNetworkFolder(folder.id))) return
+        if (router.state.location.pathname === `/network/${folder.id}`) {
+          await navigate({ to: '/network', replace: true })
+        }
+      })
+      .catch(error => toast.error(`删除失败：${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => setConfirming(false))
   }
 
   if (!serverUrl || !token)
