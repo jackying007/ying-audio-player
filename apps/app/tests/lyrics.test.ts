@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test'
 import { activeLine, parseLyrics, selectLyrics } from '../src/lib/lyrics'
 
-test('the global lyrics preference survives a storage round trip', () => {
+test('the global lyrics preference survives a storage round trip and migrates legacy settings', () => {
   // Use a fresh module instance so the store sees browser storage before initialization.
   const result = Bun.spawnSync([process.execPath, 'run', `${import.meta.dir}/fixtures/lyrics-settings.ts`])
   expect(result.exitCode, result.stderr.toString()).toBe(0)
@@ -10,8 +10,12 @@ test('the global lyrics preference survives a storage round trip', () => {
 test('switching timelines keeps raw readings and translations at the current position', () => {
   const original = parseLyrics('[00:40]大人\n[00:45]次')
   const ps = parseLyrics('\uFEFF[00:00]start\r\n[00:41.50]大人(お(o)と(to)な(na))\r\n[00:41.5]成人')
-  const before = selectLyrics(original, ps, false)
-  const after = selectLyrics(original, ps, true)
+  const before = selectLyrics(original, ps, 'original')
+  const after = selectLyrics(original, ps, 'annotated')
+  const reading = selectLyrics(original, ps, 'reading')
+  expect(reading.modes).toEqual(['original', 'annotated', 'reading'])
+  expect(reading.mode).toBe('reading')
+  expect(reading.lines).toBe(after.lines)
   expect(before.lines[activeLine(before.lines, 42)]).toEqual({ time: 40, text: ['大人'] })
   expect(after.lines[activeLine(after.lines, 42)]).toEqual({ time: 41.5, text: ['大人(お(o)と(to)な(na))', '成人'] })
   expect(activeLine(ps, 0)).toBe(0)
@@ -35,7 +39,14 @@ test('a missing or unreadable version falls back without overriding the preferen
   const original = parseLyrics('[00:10][00:03]line')
   const ps = parseLyrics('[00:04]a(b)')
   expect(original.map(line => line.time)).toEqual([3, 10])
-  expect(selectLyrics(original, parseLyrics('invalid'), true)).toEqual({ showPs: false, lines: original })
-  expect(selectLyrics([], ps, false)).toEqual({ showPs: true, lines: ps })
-  expect(selectLyrics([], [], true).lines).toEqual([])
+  for (const preference of ['annotated', 'reading'] as const) {
+    expect(selectLyrics(original, parseLyrics('invalid'), preference)).toEqual({
+      modes: ['original'],
+      mode: 'original',
+      lines: original
+    })
+    expect(selectLyrics([], ps, preference)).toEqual({ modes: ['annotated', 'reading'], mode: preference, lines: ps })
+  }
+  expect(selectLyrics([], ps, 'original')).toEqual({ modes: ['annotated', 'reading'], mode: 'annotated', lines: ps })
+  expect(selectLyrics([], [], 'reading')).toEqual({ modes: [], mode: 'original', lines: [] })
 })

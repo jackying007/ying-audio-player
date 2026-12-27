@@ -1,4 +1,10 @@
 export type LyricLine = { time: number; text: string[] }
+const lyricModes = ['original', 'annotated', 'reading'] as const
+export type LyricMode = (typeof lyricModes)[number]
+
+export function isLyricMode(value: unknown): value is LyricMode {
+  return lyricModes.some(mode => mode === value)
+}
 
 export function parseLyrics(content?: string): LyricLine[] {
   if (!content) return []
@@ -17,9 +23,10 @@ export function parseLyrics(content?: string): LyricLine[] {
   return Array.from(groups, ([time, text]) => ({ time, text })).sort((a, b) => a.time - b.time)
 }
 
-export function selectLyrics(original: LyricLine[], annotated: LyricLine[], preferPsLyrics: boolean) {
-  const showPs = annotated.length > 0 && (preferPsLyrics || !original.length)
-  return { showPs, lines: showPs ? annotated : original }
+export function selectLyrics(original: LyricLine[], annotated: LyricLine[], preferred: LyricMode) {
+  const modes = lyricModes.filter(mode => (mode === 'original' ? original : annotated).length > 0)
+  const mode = modes.includes(preferred) ? preferred : (modes[0] ?? 'original')
+  return { modes, mode, lines: mode === 'original' ? original : annotated }
 }
 
 export function activeLine(lines: LyricLine[], currentTime?: number) {

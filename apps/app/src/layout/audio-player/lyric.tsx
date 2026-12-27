@@ -2,13 +2,15 @@ import { isIOS } from '@/lib/platform'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useAppStore } from '@/store/app-store'
-import { activeLine, parseLyrics, selectLyrics } from '@/lib/lyrics'
+import { activeLine, parseLyrics, selectLyrics, type LyricMode } from '@/lib/lyrics'
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { dayjs } from '@/lib/dayjs'
 import { useAudioStore, ShowMode, setCurrentTime } from '@/store/audio-store'
 import { LyricText } from './lyric-text'
+
+const modeLabels: Record<LyricMode, string> = { original: '原文', annotated: '音标', reading: '纯音标' }
 
 function useLyricTrack(source: 'currentLrc' | 'currentPsLrc') {
   const content = useAudioStore(state => state[source])
@@ -19,9 +21,9 @@ export function Lyric() {
   const showMode = useAudioStore(state => state.showMode)
   const original = useLyricTrack('currentLrc')
   const annotated = useLyricTrack('currentPsLrc')
-  const preferPsLyrics = useAppStore(state => state.preferPsLyrics)
-  const { lines, showPs } = selectLyrics(original.lines, annotated.lines, preferPsLyrics)
-  const content = showPs ? annotated.content : original.content
+  const preferredMode = useAppStore(state => state.preferredLyricMode)
+  const { lines, mode, modes } = selectLyrics(original.lines, annotated.lines, preferredMode)
+  const content = mode === 'original' ? original.content : annotated.content
   const current = useAudioStore(state => activeLine(lines, state.currentTime))
   const lrcDivMapRef = useRef(new Map<number, HTMLDivElement>())
   const scrollWrapRef = useRef<HTMLDivElement>(null)
@@ -52,17 +54,17 @@ export function Lyric() {
     apiScrollFlagClearTimer.current = setTimeout(() => (apiScrollFlag.current = false), 50)
   }
 
-  const previousLyrics = useRef<{ content?: string; showPs: boolean }>(null)
+  const previousLyrics = useRef<{ content?: string; mode: LyricMode }>(null)
   useLayoutEffect(() => {
     const previous = previousLyrics.current
-    const changed = !previous || previous.content !== content || previous.showPs !== showPs
+    const changed = !previous || previous.content !== content || previous.mode !== mode
     if (changed) {
-      previousLyrics.current = { content, showPs }
+      previousLyrics.current = { content, mode }
       clearTimeout(userScrollFlagClearTimer.current)
       userScrollFlag.current = false
     }
     if (!userScrollFlag.current) scrollToLine(current, changed ? 'instant' : 'smooth')
-  }, [content, showPs, current])
+  }, [content, mode, current])
 
   useEffect(
     () => () => {
@@ -108,7 +110,7 @@ export function Lyric() {
               }}
             >
               {text.map((str, j) => (
-                <LyricText key={j} text={str} showPs={showPs} />
+                <LyricText key={j} text={str} mode={mode} />
               ))}
             </div>
             <Separator
@@ -130,29 +132,25 @@ export function Lyric() {
         ))}
         <div className="h-[50svh]" />
       </div>
-      {original.lines.length > 0 && annotated.lines.length > 0 && (
+      {modes.length > 1 && (
         <div
           role="group"
           aria-label="歌词显示"
           className="absolute top-3 right-3 flex rounded-md border bg-background p-0.75"
         >
-          {(['原文', '音标'] as const).map((label, index) => {
-            const annotatedMode = index === 1
-            const selected = showPs === annotatedMode
-            return (
-              <Button
-                key={label}
-                size="xs"
-                variant="ghost"
-                className="aria-pressed:bg-muted dark:aria-pressed:bg-muted/50"
-                aria-pressed={selected}
-                tabIndex={showMode === ShowMode.Fullscreen ? 0 : -1}
-                onClick={() => useAppStore.setState({ preferPsLyrics: annotatedMode })}
-              >
-                {label}
-              </Button>
-            )
-          })}
+          {modes.map(option => (
+            <Button
+              key={option}
+              size="xs"
+              variant="ghost"
+              className="aria-pressed:bg-muted dark:aria-pressed:bg-muted/50"
+              aria-pressed={mode === option}
+              tabIndex={showMode === ShowMode.Fullscreen ? 0 : -1}
+              onClick={() => useAppStore.setState({ preferredLyricMode: option })}
+            >
+              {modeLabels[option]}
+            </Button>
+          ))}
         </div>
       )}
       <div className={cn('h-20 shrink-0 w-full', isIOS && 'h-[calc(5rem+env(safe-area-inset-bottom))]')} />

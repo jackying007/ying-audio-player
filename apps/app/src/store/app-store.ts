@@ -1,13 +1,14 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { localAudio, type LocalAudioFolder } from '@/lib/local-audio'
+import { isLyricMode, type LyricMode } from '@/lib/lyrics'
 import { isPlayMode, type PlayMode } from '@/lib/playback-queue'
 
 type AppStore = {
   inited: boolean
   volume: number
   playMode: PlayMode
-  preferPsLyrics: boolean
+  preferredLyricMode: LyricMode
   localFolderList: LocalAudioFolder[]
   loading: boolean
   importing: boolean
@@ -22,7 +23,7 @@ export const useAppStore = create<AppStore>()(
       inited: false,
       volume: 0.75,
       playMode: 'sequence',
-      preferPsLyrics: false,
+      preferredLyricMode: 'original',
       localFolderList: [],
       loading: false,
       importing: false,
@@ -31,13 +32,16 @@ export const useAppStore = create<AppStore>()(
     }),
     {
       name: 'ying-audio-player-settings',
-      partialize: state => ({ volume: state.volume, playMode: state.playMode, preferPsLyrics: state.preferPsLyrics }),
+      partialize: ({ volume, playMode, preferredLyricMode }) => ({ volume, playMode, preferredLyricMode }),
       merge: (persisted, current) => {
-        const volume = (persisted as { volume?: unknown } | undefined)?.volume
-        const playMode = (persisted as { playMode?: unknown } | undefined)?.playMode
+        const { volume, playMode, preferredLyricMode, preferPsLyrics } = (persisted ?? {}) as Record<string, unknown>
         return {
           ...current,
-          preferPsLyrics: (persisted as { preferPsLyrics?: unknown } | undefined)?.preferPsLyrics === true,
+          preferredLyricMode: isLyricMode(preferredLyricMode)
+            ? preferredLyricMode
+            : preferPsLyrics === true
+              ? 'annotated'
+              : 'original',
           playMode: isPlayMode(playMode) ? playMode : current.playMode,
           volume:
             typeof volume === 'number' && Number.isFinite(volume) && volume >= 0 && volume <= 1

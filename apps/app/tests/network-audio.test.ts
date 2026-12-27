@@ -1374,11 +1374,11 @@ test('local annotation playback preserves the original and respects the global p
     currentLrc: '[00:40]大人',
     currentPsLrc: '[00:42]大人(お(o)と(to)な(na))'
   })
-  useAppStore.setState({ preferPsLyrics: true })
+  useAppStore.setState({ preferredLyricMode: 'reading' })
   await playAudio({ ...local, hasLyrics: true })
   expect(useAudioStore.getState().currentPsLrc).toBeUndefined()
-  expect(useAppStore.getState().preferPsLyrics).toBe(true)
-  useAppStore.setState({ preferPsLyrics: false })
+  expect(useAppStore.getState().preferredLyricMode).toBe('reading')
+  useAppStore.setState({ preferredLyricMode: 'original' })
 })
 
 test('a missing local annotation falls back and can be retried when replaying the same song', async () => {
