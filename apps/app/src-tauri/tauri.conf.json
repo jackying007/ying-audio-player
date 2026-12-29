@@ -10,16 +10,6 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "嘤嘤播放器",
-        "width": 1200,
-        "height": 800,
-        "decorations": false,
-        "hiddenTitle": true,
-        "titleBarStyle": "Overlay"
-      }
-    ],
     "security": {
       "csp": null
     }
