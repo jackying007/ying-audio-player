@@ -4,6 +4,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { isTauri } from '@tauri-apps/api/core'
 import { isMobile } from '@/lib/platform'
 import { CodexSettings } from './-settings/codex-settings'
+import { UpdateSettings } from './-settings/update-settings'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { normalizeServerUrl, useNetworkSettings } from '@/store/network-settings'
@@ -68,6 +69,7 @@ function SettingsPage() {
         <Button type="submit">保存音乐服务设置</Button>
       </form>
       {isTauri() && !isMobile && <CodexSettings />}
+      {isTauri() && <UpdateSettings />}
     </div>
   )
 }

@@ -1,6 +1,15 @@
 fn main() {
     let attributes = tauri_build::Attributes::new()
         .plugin(
+            "app-update",
+            tauri_build::InlinedPlugin::new().commands(&[
+                "build_info",
+                "download",
+                "cancel",
+                "install",
+            ]),
+        )
+        .plugin(
             "local-audio",
             tauri_build::InlinedPlugin::new().commands(&[
                 "list_folders",

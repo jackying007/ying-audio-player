@@ -26,6 +26,7 @@ tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
 lofty = "0.25"
 sha2 = "0.10"
+semver = "1"
 tempfile = "3"
 rusqlite = { version = "0.40", features = ["bundled"] }
 
@@ -37,6 +38,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 tokio = { version = "1", features = ["sync", "macros", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+flate2 = "1"
+libc = "0.2"
+plist = "1"
+tar = { version = "0.4.47", default-features = false }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["block2"] }
 objc2-app-kit = "0.3"
@@ -57,6 +62,9 @@ windows = { version = "0.62", features = [
 version = "2"
 
 [dev-dependencies]
+flate2 = "1"
+plist = "1"
+tar = { version = "0.4.47", default-features = false }
 tokio = { version = "1", features = ["sync", "macros"] }
 reqwest = { version = "0.12", default-features = false }
 

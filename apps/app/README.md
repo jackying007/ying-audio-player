@@ -11,7 +11,7 @@ This template should help get you started developing with Tauri, React and Types
 ### 模拟器
 
 ```bash
-bun android:dev
+bun run dev:android
 ```
 
 ### 真机
@@ -21,7 +21,7 @@ export PATH="$HOME/Library/Android/sdk/platform-tools:$PATH"
 adb -d reverse tcp:1420 tcp:1420
 adb -d reverse tcp:1421 tcp:1421
 adb -d reverse tcp:8787 tcp:8787
-bun android:dev
+bun run dev:android
 ```
 
 服务端地址需使用 localhost
@@ -55,7 +55,7 @@ keyPassword=密码
 指定模拟器名称。连接 iPhone 时，省略设备名称会优先选择真机。
 
 ```bash
-bun ios:dev "iPhone Air"
+bun run dev:ios "iPhone Air"
 ```
 
 如果启动失败，试试以下命令手动启动模拟器，再执行上面的命令
@@ -77,7 +77,7 @@ open "$(xcrun simctl get_app_container booted ying.audio.player data)/Library/Ap
 连接并信任 iPhone 后，运行
 
 ```bash
-bun ios:dev --open --host
+bun run dev:ios --open --host
 ```
 
 在 Xcode 选择已连接的 iPhone，再按 `⌘R`，第一次运行会失败，打开错误，提示 `Signing for "ying-audio-player_iOS" requires a development team.`，选择 Team，选择你的 Personal Team， 这时候 `project.pbxproj` 会自动生成 `DEVELOPMENT_TEAM`，再按 `⌘R`。
@@ -87,7 +87,7 @@ bun ios:dev --open --host
 有了这个就可以直接运行启动，不需要打开 Xcode 了
 
 ```bash
-bun ios:dev
+bun run dev:ios
 ```
 
 会默认选择真机

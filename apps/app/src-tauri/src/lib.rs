@@ -1,3 +1,4 @@
+mod app_update;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod desktop_tray;
 mod local_audio;
@@ -7,6 +8,16 @@ mod network_cache;
 mod storage;
 #[cfg(target_os = "windows")]
 mod windows_identity;
+
+// Tauri links its Common Controls v6 manifest only into binaries. The library
+// test harness also loads TaskDialogIndirect through the dialog plugin.
+#[cfg(all(test, windows, target_env = "msvc"))]
+#[link(
+    name = "resource.lib",
+    kind = "static",
+    modifiers = "+verbatim,-bundle"
+)]
+unsafe extern "C" {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -49,6 +60,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(app_update::init())
         .plugin(local_audio::init())
         .plugin(network_cache::init())
         .build(context)

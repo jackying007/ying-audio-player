@@ -19,8 +19,9 @@ Bun workspace + Turborepo，包含 Tauri 桌面/Android/iOS 播放器和 Cloudfl
 
 ## App 端 API 编写约定
 
-- 服务端 HTTP 请求统一使用 `@jying/http`，业务调用从 `@/api` 导入。当前网络接口全部集中在 `apps/app/src/api/business/network.ts`，统一导出 `networkApi`；新增网络接口继续放在此文件。Windows、macOS、Android 和 iOS 的原生播放是例外，Rust 下载音频、歌词和封面，校验服务端路径、鉴权和 hash，并拒绝重定向。歌曲列表和系统媒体面板共用封面缓存。
-- 沿用现有工厂格式：业务文件默认导出接收 `HttpRequest` 的函数，返回接口方法对象；`api/index.ts` 通过动态导入加载工厂并注入 `http-client.ts` 的共享 `http` 实例。请求与响应类型统一放在 `api/types.ts`。
+- 服务端 HTTP 请求统一使用 `@jying/http`，业务调用从 `@/api` 导入。音乐服务接口集中在 `apps/app/src/api/business/network.ts`，统一导出 `networkApi`。Windows、macOS、Android 和 iOS 的原生播放是例外，Rust 下载音频、歌词和封面，校验服务端路径、鉴权和 hash，并拒绝重定向。歌曲列表和系统媒体面板共用封面缓存。
+- GitHub 接口单独放在 `api/business/github.ts`，通过 `githubApi.latestRelease()` 检查更新。使用 `api/github-client.ts` 的独立请求实例，禁止附带音乐服务密钥。原生更新模块只从固定仓库下载本机匹配的安装包，限制 HTTPS 重定向，不向前端开放任意路径执行能力。
+- 沿用现有工厂格式，业务文件默认导出接收 `HttpRequest` 的函数，返回接口方法对象。`api/index.ts` 通过动态导入加载工厂并分别注入音乐服务和 GitHub 的请求实例。请求与响应类型统一放在 `api/types.ts`。
 - 接口方法按行为命名，如 `listFolders`、`createFolder`、`createUpload`、`commitUpload`；媒体下载使用 `getAudio`、`getLyrics`、`getPsLyrics`、`getCover`。
 - 业务方法使用相对 API 路径（如 `/folder/list`）；`http-client.ts` 统一从当前 App 设置读取服务端地址和密钥，拼接服务端地址及 `/api`，通过 `query.authToken` 传递原始密钥鉴权（不带 Bearer 前缀）。收到现有歌曲条目的完整媒体 URL 时，先通过 `mediaPath` 校验属于当前服务端并提取相对路径；共享请求钩子将 URL 已有查询参数合并到 `query`，保留 hash 参数并以当前设置覆盖 `authToken`。
 - JSON 请求体使用库的 `data`，查询参数使用 `query`，二进制上传使用 `body`。媒体方法通过 `responseType` 直接返回音频 `ArrayBuffer`、原文歌词文本、音标原始 `ArrayBuffer` 或封面 `Blob`，调用方直接使用解析后的数据。
@@ -48,7 +49,7 @@ Wrangler 默认地址为 `http://localhost:8787`，以终端输出为准。本�
 
 ```powershell
 cd apps/app
-bun run tauri dev
+bun run dev:desktop
 ```
 
 Tauri 自动启动 Vite 并打开窗口。Vite 固定使用 `http://localhost:1420`，端口占用会失败；不要再同时启动 app 的 `dev`。`TAURI_DEV_HOST` 可改变开发地址，HMR 使用 1421。根目录 `bun run dev` 只启动 Vite + Wrangler，不打开桌面窗口；仅查看前端可运行 `bun run --filter @ying/app dev`，文件选择、读取及完整播放验证使用 Tauri 窗口。
@@ -56,6 +57,19 @@ Tauri 自动启动 Vite 并打开窗口。Vite 固定使用 `http://localhost:14
 **使用流程**：在「App 设置」填写服务端根地址（不带 `/api`）和与 `API_TOKEN` 相同的密钥 → 导入本地 MP3 文件夹 → 点击列表「同步」 → 展开左侧「网络」，选择文件夹并双击歌曲。网络列表与本地共用布局，展示名称、封面、歌手、时长和大小。
 
 本地和网络歌曲列表统一双击播放。iOS 和 Android 连续轻点同一首歌两次，桌面端双击歌曲。
+
+### 应用更新
+
+- 在 Windows、macOS、Android 和 iOS 的「App 设置 → 应用更新」点击「检查更新」。仅手动查询 [GitHub 最新正式版](https://github.com/jackying007/ying-audio-player/releases/latest)，无需配置音乐服务。启动或进入设置不请求 GitHub。v0.2.0 需要先手动安装支持该功能的版本。
+- 发布使用 `v主版本.次版本.修订号` 标签，保持 Tauri 应用版本一致。沿用 [v0.2.0](https://github.com/jackying007/ying-audio-player/releases/tag/v0.2.0) 的文件名前缀 `ying-audio-player_<不含 v 的版本号>_`。Windows、Android 和 iOS 后缀分别为 `windows-x64-setup.exe`、`android-aarch64.apk`、`ios.ipa`。macOS 同时发布 `macos-<架构>.dmg` 和 `macos-<架构>.app.tar.gz`，Apple 芯片用 `aarch64`，Intel 用 `x64`。无需独立更新清单或 Tauri 更新签名。
+- Windows、macOS 和 Android 可查看更新日志、下载进度、取消或重试。应用内下载上限为 512 MiB，按 GitHub 提供的文件大小及 SHA-256 校验，安装前再次核对。缺少匹配文件或校验信息、校验失败时禁止安装，可打开发布页查看。下载成功后由用户确认安装，打开安装程序不代表升级成功。
+- Windows、macOS 和 Android 在启动时及下载前清理更新目录中超过 24 小时的临时安装包。启动清理只访问本地文件。
+- Windows 安装版点击「安装并重启」后先核对 EXE 内部版本与发布版本，一致才启动 NSIS 并退出播放器。NSIS 最多等待旧进程 30 秒，退出后在原安装目录静默覆盖并启动新版，保留索引和网络缓存。超时或替换失败时保留旧 EXE，安装失败或无法启动新版时显示系统提示。直接双击安装包仍显示安装向导。
+- macOS 首次安装使用 DMG。在线更新仅匹配本机架构的 `.app.tar.gz`，只有 DMG 时可前往发布页手动安装。下载后点击「安装并重启」，播放器复核 SHA-256，在当前应用所在目录解压并检查应用标识、版本、架构和已有签名。检查通过后原子交换应用包，停止播放并重启。目录不可写或文件系统不支持交换时保留旧版。系统拒绝启动新版时尝试恢复旧版，并弹窗告知恢复结果或备份位置。新版启动后崩溃不触发回退。
+- macOS 与 iOS 一样，将 `local-audio.sqlite3` 和 `network-cache/` 放在同一应用数据目录下。macOS 使用 `~/Library/Application Support/ying.audio.player/`。不读取或迁移旧版 `.app` 内的数据或 `~/Library/Caches/` 下的旧网络缓存。原先将索引保存在 `.app` 内的用户需重新导入音乐文件夹，网络缓存按需重建，原始音乐文件不受影响。
+- Android 安装前核对 APK 包名、发布版本和递增的 `versionCode`，签名兼容性由系统安装器检查。如系统要求，请允许播放器安装应用，返回后点击「继续安装」。取消系统安装后可在本次运行中复用 APK，每次重试都重新校验。点击「放弃安装」删除该安装包。
+- iOS 仅查看更新说明并打开对应的 GitHub 发布页，由用户自行下载并签名安装 IPA。
+- 入口为 `src/routes/-settings/update-settings.tsx`、`src/store/update-store.ts`、`src/lib/app-update.ts`、`src-tauri/src/app_update.rs` 和 Android 的 `plugins/android-files`。
 
 ### 原文、音标与纯音标切换
 
@@ -81,29 +95,29 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 ### Windows / macOS 原生播放
 
 - Windows 使用 WinRT MediaPlayer 和系统媒体控件，macOS 使用 AVPlayer 和系统「正在播放」。系统面板与键盘媒体键共用 Rust 队列，支持播放、暂停、切歌和进度调整，并显示歌曲信息与封面。
-- Windows 启动时在当前用户的开始菜单创建或更新「嘤嘤播放器」快捷方式，系统媒体控件用它解析应用名称和图标。绿色版移动后运行一次新位置的 EXE 即可更新快捷方式，开发版使用独立的「嘤嘤播放器 (Dev)」快捷方式。
+- Windows 启动时在当前用户的开始菜单创建或更新「嘤嘤播放器」快捷方式，系统媒体控件用它解析应用名称和图标。开发版使用独立的「嘤嘤播放器 (Dev)」快捷方式。
 - 最小化、切换应用或锁屏时继续播放。点击主窗口 `X` 会隐藏窗口并继续播放。Windows 使用系统托盘，macOS 隐藏 Dock 中的运行图标并使用菜单栏图标。左键点击托盘或菜单栏图标，或从右键菜单选择「显示主窗口」，可恢复窗口。macOS 恢复窗口时重新显示 Dock 图标。右键选择「退出」会停止播放、清理系统媒体信息与播放临时文件。托盘初始化失败时，点击 `X` 直接退出。
 - 输出设备变化时暂停，重新连接后可手动继续。系统休眠期间由操作系统管理音频，唤醒后同步状态。
 - 本地歌曲按索引 ID 读取原文件，播放不复制音乐目录。Linux 和浏览器预览使用 WebView 后端。
-- Windows 上运行 `cargo check` 和 `cargo test`，系统媒体面板与媒体键使用 Release 绿色版人工验证。macOS 上用同样的 Rust 命令检查 AVPlayer 适配，系统媒体控件另做人工验收。
+- Windows 上运行 `cargo check` 和 `cargo test`，系统媒体面板与媒体键使用 Release 安装版人工验证。macOS 上用同样的 Rust 命令检查 AVPlayer 适配，系统媒体控件另做人工验收。
 
 ### Android
 
 - 安装 Android Studio 的 JDK、SDK Platform 37、Platform Tools 和 NDK，设置 `JAVA_HOME`、`ANDROID_HOME`、`NDK_HOME`，并安装 `aarch64-linux-android` Rust target。Windows 的 Tauri 打包需要启用系统开发者模式以创建符号链接。
-- 工程已在 `apps/app/src-tauri/gen/android`，首次重新生成时在 `apps/app` 执行 `bun run android:init`；已有工程不要重复初始化，以免覆盖原生定制。`bun run android:dev` 启动开发，`bun run android:build` 构建 ARM64 APK；本地调试包使用 `bun run tauri android build --target aarch64 --apk --debug --ci`。最低 Android 7.0/API 24，系统 WebView 需保持更新。
-- 交付安装包使用 Release（`android:build` 默认），Debug 包仅供开发调试。交付前检查 APK 实际大小与内容，避免交付含大量调试符号或增量打包残留的产物。
-- 真机开发通过 USB 调试连接，执行 `adb reverse tcp:1420 tcp:1420`、`adb reverse tcp:1421 tcp:1421`；访问本机 Worker 时再执行 `adb reverse tcp:8787 tcp:8787`，App 内填写 `http://localhost:8787`。`android:dev` 固定使用 `127.0.0.1`，保持开发页面处于安全上下文，并匹配服务端 CORS；Vite 由 Tauri 启动，不另起一个前端开发服务。发布版继续支持用户填写 HTTP/HTTPS 根地址。
+- 工程已在 `apps/app/src-tauri/gen/android`，首次重新生成时在 `apps/app` 执行 `bun run tauri android init`；已有工程不要重复初始化，以免覆盖原生定制。`bun run dev:android` 启动开发，`bun run build:android` 构建 ARM64 APK；本地调试包使用 `bun run build:android --debug --ci`。最低 Android 7.0/API 24，系统 WebView 需保持更新。
+- 交付安装包使用 Release（`build:android` 默认），Debug 包仅供开发调试。交付前检查 APK 实际大小与内容，避免交付含大量调试符号或增量打包残留的产物。
+- 真机开发通过 USB 调试连接，执行 `adb reverse tcp:1420 tcp:1420`、`adb reverse tcp:1421 tcp:1421`；访问本机 Worker 时再执行 `adb reverse tcp:8787 tcp:8787`，App 内填写 `http://localhost:8787`。`dev:android` 固定使用 `127.0.0.1`，保持开发页面处于安全上下文，并匹配服务端 CORS；Vite 由 Tauri 启动，不另起一个前端开发服务。发布版继续支持用户填写 HTTP/HTTPS 根地址。
 - Android 原生目录访问位于 `src-tauri/plugins/android-files`。通过系统目录选择器持久授权，只扫描所选目录直接子文件；Android 系统限制选择存储根目录、Download 根目录等位置时，应选择其下的音乐文件夹。取消选择不改索引；撤销授权后重新导入原文件夹恢复访问，授权失效的刷新保留旧索引。
 - URI 是不透明标识；文件夹名和原始 `filename` 来自文档提供者。播放和同步都按歌曲 ID 查询索引，禁止解析 URI 拼接文件名。同步通过 `localAudio.readAudio/readLyrics` 读取，播放将临时文件交给原生播放器。读取结束或播放器释放文件后清理临时副本，不永久复制导入目录。
-- Android 包名统一为 `ying.audio.player`。SQLite 与 `network-cache` 直接位于 `Android/data/ying.audio.player/`；原生层通过 `getExternalFilesDir(null)` 取得系统创建目录的父目录，不硬编码存储盘路径，不申请全盘权限。外部存储不可写时报错，不回退内部目录；卸载仍清除这些数据。更换包名视为新应用，旧包私有数据、设置及目录授权不自动迁移，需重新配置和导入。桌面继续使用可执行文件同目录。
+- Android 包名统一为 `ying.audio.player`。SQLite 与 `network-cache` 直接位于 `Android/data/ying.audio.player/`；原生层通过 `getExternalFilesDir(null)` 取得系统创建目录的父目录，不硬编码存储盘路径，不申请全盘权限。外部存储不可写时报错，不回退内部目录；卸载仍清除这些数据。更换包名视为新应用，旧包私有数据、设置及目录授权不自动迁移，需重新配置和导入。Windows 和 Linux 使用可执行文件同目录。
 - 移动端原生播放直接读取和写入磁盘缓存。保留的移动缓存 IPC 走 JSON，二进制数据分为最多 64 KiB 的有序数据块，收齐并校验总长度后发布完成标记。
 - 使用 Media3 原生播放服务，支持切后台或锁屏后连续播放，以及通知栏、锁屏和耳机的播放控制。从最近任务划掉 App 时停止播放并清理通知。返回键先关闭弹层与侧栏，再收起全屏歌词，再返回历史页面，无历史时退出 App。
 - 原生代码测试：完成一次 Tauri Android 构建生成依赖配置后，在 `src-tauri/gen/android` 执行 `./gradlew.bat :tauri-plugin-android-files:testDebugUnitTest`；这些 JVM 单元测试不启动 App 或模拟器。改动 Kotlin、Rust、IPC 后同步检查两端类型和 capabilities。
 
 ### iOS
 
-- 支持 iOS 16.4 及以上的 iPhone、iPad。使用 macOS 完整 Xcode（含 iOS SDK 和模拟器）、XcodeGen、CocoaPods、libimobiledevice，并安装 `aarch64-apple-ios` 与 `aarch64-apple-ios-sim` Rust targets（Intel Mac 的模拟器使用 `x86_64-apple-ios`）。在 `apps/app` 运行 `bun run ios:init` 初始化缺失的工程，`bun run ios:dev` 开发，`bun run ios:build` 打包。真机签名在本地配置 Xcode 开发团队或设置 `APPLE_DEVELOPMENT_TEAM`。
-- 模拟器可用 `http://localhost:8787` 访问本机 Worker。真机 Vite 热更新使用 `bun run ios:dev --host`（Vite 读取 Tauri 提供的 `TAURI_DEV_HOST`）；联调默认 CORS 的 Worker 时使用模拟器 localhost 或安装已构建的 App。真机访问局域网 Worker 时使 Worker 监听局域网地址，App 填写 Mac 的局域网地址及端口，并允许 iOS 的局域网访问提示。内置 WebView 允许用户配置 HTTP 或 HTTPS；发布版 Tauri 来源已由 Worker 放行。
+- 支持 iOS 16.4 及以上的 iPhone、iPad。使用 macOS 完整 Xcode（含 iOS SDK 和模拟器）、XcodeGen、CocoaPods、libimobiledevice，并安装 `aarch64-apple-ios` 与 `aarch64-apple-ios-sim` Rust targets（Intel Mac 的模拟器使用 `x86_64-apple-ios`）。在 `apps/app` 运行 `bun run tauri ios init` 初始化缺失的工程，`bun run dev:ios` 开发，`bun run build:ios` 打包。真机签名在本地配置 Xcode 开发团队或设置 `APPLE_DEVELOPMENT_TEAM`。
+- 模拟器可用 `http://localhost:8787` 访问本机 Worker。真机 Vite 热更新使用 `bun run dev:ios --host`（Vite 读取 Tauri 提供的 `TAURI_DEV_HOST`）；联调默认 CORS 的 Worker 时使用模拟器 localhost 或安装已构建的 App。真机访问局域网 Worker 时使 Worker 监听局域网地址，App 填写 Mac 的局域网地址及端口，并允许 iOS 的局域网访问提示。内置 WebView 允许用户配置 HTTP 或 HTTPS；发布版 Tauri 来源已由 Worker 放行。
 - 通过系统「文件」选择音乐文件夹，仅扫描直接子文件。Swift 插件 `src-tauri/plugins/ios-files` 保存目录授权书签并协调读取，Rust 负责索引。授权失效后重新选择原文件夹恢复访问；刷新失败保留旧索引；移除导入记录释放授权书签并保留原文件。
 - SQLite、授权书签和 `network-cache` 位于应用沙盒的 `Library/Application Support/YingAudioPlayer`，缓存目录排除系统备份。通过 AVPlayer 和后台音频会话连续播放，可在锁屏、控制中心和耳机上操作。强制退出 App 停止播放。锁屏期间加载未缓存歌曲若超过系统允许的后台准备时间，暂停并显示可重试错误。
 - 书签和文件扫描逻辑可用 macOS 主机上的 Swift 测试验证。在 `apps/app` 执行 `ios_plugin=src-tauri/plugins/ios-files/ios; swiftc "$ios_plugin/Sources/FolderAccess.swift" "$ios_plugin/Tests/FolderAccessTests.swift" -o /tmp/ying-ios-folder-access-tests && /tmp/ying-ios-folder-access-tests`。系统选择器与实际安全作用域由 iOS 真机验证。
@@ -113,14 +127,14 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - 侧栏「本地」展开后可删除文件夹，确认后仅移除导入记录和本地歌曲索引，保留磁盘原文件及云端歌曲，可随时重新导入。移除当前播放歌曲所在文件夹会停止播放，并从队列清除该文件夹歌曲；同步或刷新期间不可移除。
 - 侧栏「网络」展开后可删除整个云端文件夹，确认后删除其中全部歌曲、音频、歌词、封面及上传暂存资源，不可恢复；保留本地原始文件与已下载的磁盘缓存。同名本地文件夹同步与网络删除互斥。删除成功后停止该文件夹的播放、清除队列条目和内存缓存；当前位于该文件夹时返回网络首页。以后主动同步同名本地文件夹可重新创建云端文件夹。
 - 只扫描目录直接子文件中的 MP3，扩展名不区分大小写；不递归。同名 LRC 为歌词，封面取自音频内嵌图片。
-- 本地 SQLite 为**可执行文件同目录**的 `local-audio.sqlite3`，开发时通常在 `apps/app/src-tauri/target/debug`；目录需可写，移动程序或清理构建目录会影响索引。
+- Windows 和 Linux 的本地 SQLite 为**可执行文件同目录**的 `local-audio.sqlite3`，开发时通常在 `apps/app/src-tauri/target/debug`；目录需可写，移动程序或清理构建目录会影响索引。
 - 查询、重复导入和同步都使用已有索引，不隐式扫描；文件增删或标签变化后先手动刷新。刷新事务保留仍存在歌曲的 ID，失败保留旧索引；元数据读取失败仍可入库并显示警告。
 - 同步按文件夹名称精确合并、按「文件夹 + 去掉末尾 .mp3 的文件名」匹配歌曲（扩展名忽略大小写）；同名覆盖，云端独有歌曲保留。上传音频、原文歌词、音标、封面和本地歌曲元数据，不提交本地数据库 ID、绝对路径、`scanError` 或整个 SQLite 文件。
 - 保存音频 `hash`、可空的原文 `lyricsHash` 和音标 `psLyricsHash`，分别为文件原始内容的 SHA-256；不保存封面 hash。封面取自音频内嵌图片，随音频 hash 更新。创建上传返回 `requiredFiles` 和 `unchanged`；音频、原文和音标分别去重并补传缺失文件，完全一致时跳过；仅元数据变化复用对象。上传及提交时核对 R2 实际音频、原文和音标摘要。
 - 同步逐首执行并显示成功、跳过及失败数量；普通文件失败继续，鉴权失败停止。同一文件夹同步期间禁用重复同步和刷新。索引声明有歌词却读取失败时，该歌曲同步失败；无原文或封面时覆盖会清除相应旧关联。本地无音标或旧客户端未提供音标时保留云端标注。索引中有音标但读取失败时该曲同步失败。新版客户端向旧服务端同步音标时会提示升级。
 - 网络播放通过查询参数 `authToken` 携带密钥下载完整音频。原生平台由播放器读取临时文件，WebView 后端转为 Blob 播放；封面按需加载，歌词或封面失败不阻止音频。音频上限 50 MiB、原文和音标各 1 MiB、封面 10 MiB。
 - 音标独立异步读取并缓存至 `network-cache/annotations/<连接摘要>-<歌曲 ID>.ps-cache`，按 `psLyricsHash` 校验。只更新音标不会使音频缓存失效。加载音标失败时仍可播放原文。
-- 原生平台按「磁盘 → 网络」读取并由 Rust 保存，WebView 后端按「内存 → 磁盘 → 网络」读取并通过二进制 IPC 保存。下载后开始播放，随后在后台写入各平台数据目录中的 `network-cache/<歌曲文件夹名>/<原始文件名>`。同目录保存同名 LRC 和以完整音频文件名加 `.json` 命名的完成标记。保留中文、空格和扩展名大小写，仅处理文件系统非法名称。桌面开发缓存通常位于 `apps/app/src-tauri/target/debug/network-cache`，目录需可写。完成标记保存音频 hash、歌词 hash 和连接摘要，不含明文密钥。不同连接的同路径文件覆盖保存，只匹配当前连接的缓存。原生网络播放用独立的临时文件，播放器释放文件后清理。
+- 原生平台按「磁盘 → 网络」读取并由 Rust 保存，WebView 后端按「内存 → 磁盘 → 网络」读取并通过二进制 IPC 保存。下载后开始播放，随后在后台写入各平台数据目录中的 `network-cache/<歌曲文件夹名>/<原始文件名>`。同目录保存同名 LRC 和以完整音频文件名加 `.json` 命名的完成标记。保留中文、空格和扩展名大小写，仅处理文件系统非法名称。Windows 和 Linux 开发缓存通常位于 `apps/app/src-tauri/target/debug/network-cache`，目录需可写。完成标记保存音频 hash、歌词 hash 和连接摘要，不含明文密钥。不同连接的同路径文件覆盖保存，只匹配当前连接的缓存。原生网络播放用独立的临时文件，播放器释放文件后清理。
 - 磁盘缓存按列表已有音频 hash 与歌词 hash 及歌词存在状态匹配，不额外请求标识。命中时不请求音频与歌词；文件夹和歌曲列表仍联网，暂不支持完整离线浏览。新版本覆盖原文件，无歌词时删除旧 LRC。缓存使用临时文件和完成标记；文件缺失、长度不符或读取失败时重新下载。歌词下载失败时播放音频并警告，不发布完整缓存；保存失败不阻止本次播放。可手动删除 `network-cache` 清理缓存。
 - 网络封面按连接和歌曲音频 hash 缓存。App 内共用有大小上限的内存缓存，原生平台的列表和系统媒体面板共用歌曲目录中的 `<原始文件名>.cover`。封面可独立于音频和歌词缓存，未命中时合并同一首歌的封面下载。
 - 本地和网络共用暂停、上一首/下一首、顺序/随机/单曲循环、进度、音量及歌词。WebView 后端使用请求序号防竞态并回收 Blob URL，原生平台由 Rust 维护队列和会话版本并忽略已取消的媒体加载；覆盖当前歌曲后同步更新当前条目及队列 hash。
@@ -154,12 +168,18 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 | 前端测试类型检查                 | 根目录               | `bunx tsc --noEmit -p apps/app/tests/tsconfig.json` |
 | 服务端测试及其类型检查           | `apps/server`        | `bun run test` / `bun run test:check`               |
 | Rust 扫描/索引测试               | `apps/app/src-tauri` | `cargo test`                                        |
-| Windows NSIS 安装包              | `apps/app`           | `bun run windows:build`                             |
+| Windows NSIS 安装包              | `apps/app`           | `bun run build:windows`                             |
+| macOS DMG 和在线更新包           | `apps/app`           | `bun run build:mac`                                 |
+| Android ARM64 APK                | `apps/app`           | `bun run build:android`                             |
+| iOS 未签名 IPA                   | `apps/app`           | `bun run build:ios`                                 |
 
 普通前端 `check` 不含测试；Rust 检查不由 Turbo 执行；根目录 `build` 不打桌面包或部署 Worker。缺少 `.git` 导致 Turbo 失败时，可用 `bun run --filter '*' check`（或 `lint` / `build`）。
 
-- Windows 默认构建 Release NSIS 安装包，输出到 `apps/app/src-tauri/target/release/bundle/nsis/`。Windows 沿用 `tauri.conf.json` 中的产品名「嘤嘤播放器」。`src-tauri/windows/installer.nsi` 将默认安装目录设为 `%LOCALAPPDATA%\Ying Audio Player`。升级 Tauri CLI 时需核对上游 NSIS 模板的变化。
-- macOS 在 `apps/app` 执行 `bun run mac:build`，默认按当前机器架构构建 Release DMG，输出到 `apps/app/src-tauri/target/release/bundle/dmg/`。打开 DMG 后先将应用拖到可写目录，再启动播放器。
+- 在对应平台的构建环境中运行上表的命令。`apps/app/scripts/build-release.ts` 从 `src-tauri/tauri.conf.json` 读取版本和产品名，构建成功后按「应用更新」的命名规则复制到 `apps/app/release/<版本号>/`，例如 `apps/app/release/0.2.0/ying-audio-player_0.2.0_windows-x64-setup.exe`。保留原始产物，重复构建仅覆盖同名发布文件。将各平台输出的文件上传到同一 GitHub Release。
+- 构建失败、产物缺失或无法唯一匹配时，脚本报错退出。Android 依据 Gradle 的 `output-metadata.json` 核对版本和 APK 文件名。发布目录可能保留之前成功构建的文件，以本次命令成功后打印的路径为准。
+- 可追加 `--ci` 等常规参数。指定 `--debug`、`--no-bundle`、`--split-per-abi`、`--target` 或 `--config` 时仅执行对应的 Tauri 命令，跳过发布目录复制。
+- Windows 默认构建 Release NSIS 安装包，原始文件位于 `apps/app/src-tauri/target/release/bundle/nsis/`。安装向导和安装包文件属性显示「Ying Audio Player」，安装后的播放器、快捷方式和卸载项沿用 `tauri.conf.json` 中的产品名「嘤嘤播放器」。`src-tauri/windows/installer.nsi` 将默认安装目录设为 `%LOCALAPPDATA%\Ying Audio Player`。升级 Tauri CLI 时需核对上游 NSIS 模板的变化。
+- macOS 一次构建生成当前架构的 DMG 和在线更新包，原始文件位于 `src-tauri/target/release/bundle/` 下的 `dmg/*.dmg` 和 `macos/嘤嘤播放器.app.tar.gz`。发布时同时上传两份已命名的副本。首次安装时先将应用拖到可写目录，再启动播放器。
 
 - 桌面回归：导入、刷新及重启恢复；本地/网络播放控制、三种播放模式和歌词；重复同步跳过、只改歌词、仅元数据变化、覆盖正在播放的歌曲、缺失文件、断网及错误密钥。
 - Worker 联调使用独立本地库：在 `apps/server` 执行 `bunx wrangler d1 migrations apply D1 --local --persist-to .wrangler/music-smoke`，再运行 `bunx wrangler dev --ip 127.0.0.1 --port 8788 --persist-to .wrangler/music-smoke --var API_TOKEN:local-smoke-key --test-scheduled`；另开终端在同目录执行 `bun run test:worker`。脚本默认本机 8788 和上述测试密钥，覆盖 hash 去重、校验、发布及清理；本地定时任务需 `--test-scheduled` 后调用 `/__scheduled` 触发。

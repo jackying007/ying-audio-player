@@ -65,7 +65,8 @@ ${StrLoc}
 
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
-!define INSTALL_FOLDER "Ying Audio Player"
+!define INSTALLER_NAME "Ying Audio Player"
+!define INSTALL_FOLDER "${INSTALLER_NAME}"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -99,11 +100,14 @@ ${StrLoc}
 
 Var PassiveMode
 Var UpdateMode
+Var PlayerUpdate
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 
-Name "${PRODUCTNAME}"
+; NSIS shares Name between setup and uninstall. Each sets its own name in .onInit.
+Var WizardName
+Name "$WizardName" "$WizardName"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
 
@@ -114,8 +118,8 @@ OutFile "${OUTFILE}"
 InstallDir "${PLACEHOLDER_INSTALL_DIR}"
 
 VIProductVersion "${VERSIONWITHBUILD}"
-VIAddVersionKey "ProductName" "${PRODUCTNAME}"
-VIAddVersionKey "FileDescription" "${PRODUCTNAME}"
+VIAddVersionKey "ProductName" "${INSTALLER_NAME}"
+VIAddVersionKey "FileDescription" "${INSTALLER_NAME}"
 VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -506,11 +510,56 @@ FunctionEnd
 !insertmacro MUI_LANGUAGE "{{this}}"
 {{/each}}
 !insertmacro MUI_RESERVEFILE_LANGDLL
+; Tauri's maintenance page strings reference PRODUCTNAME directly.
+!define /redef PRODUCTNAME "${INSTALLER_NAME}"
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+!define /redef PRODUCTNAME "{{product_name}}"
+
+; In-app updates wait on the old process before any installation work.
+; Never let the silent Restart Manager path force the player to quit.
+Section -WaitForPlayer
+  ${IfNot} ${Silent}
+  ${OrIf} $UpdateMode != 1
+    Return
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/WAITPID=" $0
+  ${If} ${Errors}
+    ClearErrors
+    Return
+  ${EndIf}
+  StrCpy $PlayerUpdate 1
+  ${If} $0 = 0
+    Abort
+  ${EndIf}
+  IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" +2
+    Abort
+  ; SYNCHRONIZE only. The player may have exited before NSIS finished loading.
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r0) p.r1 ?e'
+  Pop $2
+  ${If} $1 = 0
+    ${If} $2 = 87 ; ERROR_INVALID_PARAMETER: PID no longer exists
+      Return
+    ${EndIf}
+    Abort
+  ${EndIf}
+  System::Call 'kernel32::WaitForSingleObject(p r1, i 30000) i.r2'
+  System::Call 'kernel32::CloseHandle(p r1)'
+  ${If} $2 != 0 ; only WAIT_OBJECT_0 permits replacement
+    Abort
+  ${EndIf}
+SectionEnd
+
+Function .onInstFailed
+  ${If} $PlayerUpdate = 1
+    MessageBox MB_OK|MB_ICONSTOP "播放器更新失败。请完全退出播放器后重试，或从 GitHub 发布页手动安装。"
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
+  StrCpy $WizardName "${INSTALLER_NAME}"
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -552,7 +601,6 @@ Function .onInit
 
     Call RestorePreviousInstallLocation
   ${EndIf}
-
 
   !if "${INSTALLMODE}" == "both"
     !insertmacro MULTIUSER_INIT
@@ -684,10 +732,25 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-
-  ; Copy main executable
-  File "${MAINBINARYSRCPATH}"
+  ${If} $PlayerUpdate = 1
+    ; Stage on the same volume. If another process still holds the EXE,
+    ; fail without truncating the installed file or killing that process.
+    ClearErrors
+    GetTempFileName $R5 "$INSTDIR"
+    ${If} ${Errors}
+      Abort
+    ${EndIf}
+    File "/oname=$R5" "${MAINBINARYSRCPATH}"
+    StrCpy $R6 "$INSTDIR\${MAINBINARYNAME}.exe"
+    System::Call 'kernel32::MoveFileExW(w R5, w R6, i 1) i.r0'
+    ${If} $0 = 0
+      Delete "$R5"
+      Abort
+    ${EndIf}
+  ${Else}
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${INSTALLER_NAME}"
+    File "${MAINBINARYSRCPATH}"
+  ${EndIf}
 
   ; Copy resources
   {{#each resources_dirs}}
@@ -789,6 +852,15 @@ Function .onInstSuccess
   ${OrIf} ${Silent}
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
+      ${If} $PlayerUpdate = 1
+        ; The current-user installer can launch directly and report launch errors.
+        ClearErrors
+        Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+        ${If} ${Errors}
+          MessageBox MB_OK|MB_ICONSTOP "更新已安装，但播放器未能自动启动。请从开始菜单打开播放器。"
+        ${EndIf}
+        Return
+      ${EndIf}
       ${GetOptions} $CMDLINE "/ARGS" $R0
       nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
     ${EndIf}
@@ -796,6 +868,7 @@ Function .onInstSuccess
 FunctionEnd
 
 Function un.onInit
+  StrCpy $WizardName "${PRODUCTNAME}"
   !insertmacro SetContext
 
   !if "${INSTALLMODE}" == "both"

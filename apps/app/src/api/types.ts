@@ -1,3 +1,11 @@
+export type GithubRelease = {
+  tag_name: string
+  body: string | null
+  draft: boolean
+  prerelease: boolean
+  assets: { name: string; size: number; digest: string | null }[]
+}
+
 export type NetworkFolder = { id: number; name: string }
 export type NetworkMutationResult = { ok: boolean }
 export type FileKind = 'audio' | 'lyrics' | 'cover' | 'psLyrics'

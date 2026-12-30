@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "app-update:allow-build-info",
     "native-playback:allow-control",
     "native-playback:allow-load-cover",
     "native-playback:allow-load-ps-lyrics",

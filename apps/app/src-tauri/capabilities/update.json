@@ -1,0 +1,11 @@
+{
+  "identifier": "update",
+  "description": "Download and open matching GitHub release installers",
+  "platforms": ["windows", "macOS", "android"],
+  "windows": ["main"],
+  "permissions": [
+    "app-update:allow-download",
+    "app-update:allow-cancel",
+    "app-update:allow-install"
+  ]
+}

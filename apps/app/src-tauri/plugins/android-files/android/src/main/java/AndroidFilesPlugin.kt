@@ -20,6 +20,12 @@ import java.util.concurrent.Executors
 @InvokeArg
 class UriArgs { lateinit var uri: String }
 
+@InvokeArg
+class UpdateArgs {
+    lateinit var path: String
+    lateinit var version: String
+}
+
 @TauriPlugin
 class AndroidFilesPlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
@@ -47,6 +53,20 @@ class AndroidFilesPlugin(private val activity: Activity) : Plugin(activity) {
             } catch (error: Exception) {
                 invoke.reject(error.message ?: "文件读取失败")
             }
+        }
+    }
+
+    @Command
+    fun installUpdate(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(UpdateArgs::class.java)
+            val installer = UpdateInstaller.intent(activity, java.io.File(args.path), args.version)
+            activity.startActivity(installer)
+            invoke.resolve(JSObject().put("opened", installer.action == Intent.ACTION_VIEW))
+        } catch (error: IllegalArgumentException) {
+            invoke.reject(error.message ?: "安装包无效，请重新下载")
+        } catch (error: Exception) {
+            invoke.reject("无法打开系统安装器或授权页面，请检查安装权限后重试")
         }
     }
 

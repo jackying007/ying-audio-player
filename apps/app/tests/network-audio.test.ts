@@ -130,7 +130,7 @@ mock.module('@tauri-apps/api/core', () => ({
 }))
 mock.module('@tauri-apps/plugin-dialog', () => ({ open: async () => null }))
 const { useNetworkSettings, normalizeServerUrl } = await import('../src/store/network-settings')
-const { networkApi, HttpError, connectionSignal } = await import('../src/api')
+const { networkApi, githubApi, HttpError, connectionSignal } = await import('../src/api')
 const { toNetworkAudio: convertNetworkAudio } = await import('../src/lib/network-audio')
 const toNetworkAudio = (row: Parameters<typeof convertNetworkAudio>[0]) => ({
   ...convertNetworkAudio(row),
@@ -173,7 +173,9 @@ afterEach(async () => {
 const originalFetch = globalThis.fetch
 let fetchHandler: (url: string, init: RequestInit) => Promise<Response>
 globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-  expect(new URL(String(input)).searchParams.get('authToken')).toBeTruthy()
+  const url = new URL(String(input))
+  if (url.origin === 'https://api.github.com') expect(url.searchParams.has('authToken')).toBe(false)
+  else expect(url.searchParams.get('authToken')).toBeTruthy()
   expect(new Headers(init?.headers).has('Authorization')).toBe(false)
   return fetchHandler(String(input), { ...init, method: init?.method?.toUpperCase() })
 }) as typeof fetch
@@ -257,6 +259,18 @@ beforeEach(() => {
   useAudioStore.setState({ currentAudioInfo: undefined, audioList: [], playlistFolderId: undefined, error: undefined })
   useNetworkAudioStore.setState({ syncs: {}, folders: [{ id: 1, name: '我的音乐' }], entries: {} })
   fetchHandler = async () => new Response('music')
+})
+
+test('release checks are independent of the music service and never send its token', async () => {
+  fetchHandler = async url => {
+    expect(url).toBe('https://api.github.com/repos/jackying007/ying-audio-player/releases/latest')
+    return json({ tag_name: 'v0.2.0' })
+  }
+  expect((await githubApi.latestRelease()).tag_name).toBe('v0.2.0')
+  useNetworkSettings.setState({ serverUrl: '', token: '' })
+  expect((await githubApi.latestRelease()).tag_name).toBe('v0.2.0')
+  fetchHandler = async () => new Response('rate limit', { status: 403 })
+  await expect(githubApi.latestRelease()).rejects.toThrow('GitHub')
 })
 
 test('a WebView playback restriction keeps the loaded song ready for a user retry', async () => {

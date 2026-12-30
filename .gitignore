@@ -9,6 +9,7 @@
 build
 out
 dist
+/apps/app/release/
 
 # Dependencies
 node_modules

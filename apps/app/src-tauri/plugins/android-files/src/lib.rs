@@ -5,6 +5,11 @@ use tauri::{
 };
 
 #[derive(Deserialize)]
+struct InstallResult {
+    opened: bool,
+}
+
+#[derive(Deserialize)]
 pub struct Selection {
     pub uri: Option<String>,
 }
@@ -38,6 +43,14 @@ impl<R: Runtime> AndroidFiles<R> {
             .run_mobile_plugin(command, args)
             .map_err(|e| e.to_string())
     }
+    pub fn install_update(&self, path: &std::path::Path, version: &str) -> Result<bool, String> {
+        let result: InstallResult = self.call(
+            "installUpdate",
+            serde_json::json!({ "path": path, "version": version }),
+        )?;
+        Ok(result.opened)
+    }
+
     pub fn pick_folder(&self) -> Result<Selection, String> {
         self.call("pickFolder", serde_json::json!({}))
     }
