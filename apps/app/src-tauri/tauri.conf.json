@@ -35,6 +35,7 @@
         "uninstallerIcon": "icons/icon.ico"
       }
     },
+    "macOS": { "signingIdentity": "-" },
     "android": { "minSdkVersion": 24 },
     "iOS": { "minimumSystemVersion": "16.4" }
   }

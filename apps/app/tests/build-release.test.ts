@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { buildRelease } from '../scripts/build-release'
@@ -74,6 +75,24 @@ test('unsigned IPA uses the configured version and rejects an unchanged IPA afte
   expect(await Bun.file(files[0]).text()).toBe('new')
 })
 
+function writeMacApp() {
+  const contents = `${bundle}/macos/${product}.app/Contents`
+  const plist = write(
+    `${contents}/Info.plist`,
+    `<plist version="1.0"><dict>
+      <key>CFBundleIdentifier</key><string>${config.identifier}</string>
+      <key>CFBundleExecutable</key><string>player</string>
+      <key>CFBundlePackageType</key><string>APPL</string>
+    </dict></plist>`
+  )
+  if (process.platform === 'darwin') {
+    const executable = join(dirname(plist), 'MacOS', 'player')
+    mkdirSync(dirname(executable))
+    copyFileSync('/usr/bin/true', executable)
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', dirname(dirname(plist))], { stdio: 'pipe' })
+  }
+}
+
 for (const arch of ['aarch64', 'x64']) {
   test(`macOS ${arch} publishes a DMG and a tarball with one .app root`, async () => {
     const appName = `${product}.app`
@@ -82,7 +101,7 @@ for (const arch of ['aarch64', 'x64']) {
     const files = await buildRelease(app, 'mac', args => {
       expect(args).toEqual(['build', '--bundles', 'app,dmg'])
       write(`${bundle}/dmg/${product}_0.2.0_${arch}.dmg`)
-      write(`${bundle}/macos/${appName}/Contents/Info.plist`)
+      writeMacApp()
     })
     expect(files).toEqual([release(`macos-${arch}.dmg`), release(`macos-${arch}.app.tar.gz`)])
     expectUpdatable(arch === 'x64' ? 'macos-x86_64' : 'macos-aarch64', files)
@@ -91,9 +110,21 @@ for (const arch of ['aarch64', 'x64']) {
     expect(bytes).toEqual(await Bun.file(archive).bytes())
     const entries = [...(await new Bun.Archive(bytes).files()).keys()]
     expect(entries).toContain(`${appName}/Contents/Info.plist`)
+    if (process.platform === 'darwin') expect(entries).toContain(`${appName}/Contents/_CodeSignature/CodeResources`)
     expect(entries.every(entry => entry.startsWith(appName + '/'))).toBe(true)
   })
 }
+
+test.if(process.platform === 'darwin')('macOS rejects an invalid signature before publishing either file', async () => {
+  await expect(
+    buildRelease(app, 'mac', () => {
+      write(`${bundle}/dmg/${product}_0.2.0_aarch64.dmg`)
+      writeMacApp()
+      write(`${bundle}/macos/${product}.app/Contents/Resources/extra`)
+    })
+  ).rejects.toThrow('codesign')
+  expect(existsSync(join(app, 'release'))).toBe(false)
+})
 
 test('macOS rejects two new DMGs with different architectures', async () => {
   const dmg = (arch: string) => write(`${bundle}/dmg/${product}_0.2.0_${arch}.dmg`, arch)

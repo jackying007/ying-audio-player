@@ -79,6 +79,8 @@ async function collectArtifacts(
   const cwd = join(bundle, 'macos')
   const app = `${productName}.app`
   if (!fingerprint(join(cwd, app, 'Contents/Info.plist'))) throw new Error(`缺少有效的应用包：${join(cwd, app)}`)
+  // A linker-signed executable alone does not seal the app's Info.plist and resources.
+  if (process.platform === 'darwin') run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], cwd)
   const archive = `${app}.tar.gz`
   // Preserve executable permissions inside the .app without macOS sidecar files.
   run(['tar', '-czf', archive, app], cwd, { ...Bun.env, COPYFILE_DISABLE: '1' })

@@ -180,6 +180,7 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - 可追加 `--ci` 等常规参数。指定 `--debug`、`--no-bundle`、`--split-per-abi`、`--target` 或 `--config` 时仅执行对应的 Tauri 命令，跳过发布目录复制。
 - Windows 默认构建 Release NSIS 安装包，原始文件位于 `apps/app/src-tauri/target/release/bundle/nsis/`。安装向导和安装包文件属性显示「Ying Audio Player」，安装后的播放器、快捷方式和卸载项沿用 `tauri.conf.json` 中的产品名「嘤嘤播放器」。`src-tauri/windows/installer.nsi` 将默认安装目录设为 `%LOCALAPPDATA%\Ying Audio Player`。升级 Tauri CLI 时需核对上游 NSIS 模板的变化。
 - macOS 一次构建生成当前架构的 DMG 和在线更新包，原始文件位于 `src-tauri/target/release/bundle/` 下的 `dmg/*.dmg` 和 `macos/嘤嘤播放器.app.tar.gz`。发布时同时上传两份已命名的副本。首次安装时先将应用拖到可写目录，再启动播放器。
+- macOS 默认使用 Tauri 的临时签名（`bundle.macOS.signingIdentity` 为 `-`）签署完整的 `.app`，发布脚本在归档前执行 `codesign --verify --deep --strict`。临时签名不验证开发者身份。首次打开时若提示无法验证开发者，确认来源和文件完整性后可在「系统设置 → 隐私与安全性」中点「仍要打开」。若提示「已损坏」，应检查安装包和应用签名。公开分发要通过 Gatekeeper 的开发者验证，需按 [Tauri 的 macOS 签名说明](https://v2.tauri.app/distribute/sign/macos/) 配置 Developer ID Application 证书和 Apple 公证。
 
 - 桌面回归：导入、刷新及重启恢复；本地/网络播放控制、三种播放模式和歌词；重复同步跳过、只改歌词、仅元数据变化、覆盖正在播放的歌曲、缺失文件、断网及错误密钥。
 - Worker 联调使用独立本地库：在 `apps/server` 执行 `bunx wrangler d1 migrations apply D1 --local --persist-to .wrangler/music-smoke`，再运行 `bunx wrangler dev --ip 127.0.0.1 --port 8788 --persist-to .wrangler/music-smoke --var API_TOKEN:local-smoke-key --test-scheduled`；另开终端在同目录执行 `bun run test:worker`。脚本默认本机 8788 和上述测试密钥，覆盖 hash 去重、校验、发布及清理；本地定时任务需 `--test-scheduled` 后调用 `/__scheduled` 触发。
