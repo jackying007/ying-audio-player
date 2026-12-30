@@ -100,12 +100,12 @@ pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
-// Separate from the MP3/LRC pair so a new annotation never invalidates the audio.
+// Keep annotations out of the MP3/LRC manifest so updates never invalidate the audio.
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PsLyricsKey {
-    pub connection: String,
-    pub audio_id: u64,
+    folder_name: String,
+    filename: String,
     pub hash: String,
 }
 
@@ -113,12 +113,11 @@ impl PsLyricsKey {
     fn access(&self, root: &Path, data: Option<Vec<u8>>) -> Result<Vec<u8>> {
         use sha2::{Digest, Sha256};
         use std::io::Write;
-        if !valid_hash(&self.connection) || self.audio_id == 0 || !valid_hash(&self.hash) {
+        if self.folder_name.is_empty() || !is_mp3(&self.filename) || !valid_hash(&self.hash) {
             return Err("无效的音标缓存标识".into());
         }
-        let dir = entry_directory(root, "annotations", data.is_some())?;
-        // Avoid collisions with the original lyrics of a song named A.ps.mp3.
-        let path = dir.join(format!("{}-{}.ps-cache", self.connection, self.audio_id));
+        let dir = entry_directory(root, &self.folder_name, data.is_some())?;
+        let path = dir.join(safe_name(&self.filename)).with_extension("ps.lrc");
         let saving = data.is_some();
         let bytes = match data {
             Some(bytes) => bytes,
@@ -711,23 +710,37 @@ mod tests {
     }
 
     #[test]
-    fn annotations_are_isolated_and_validated_independently() {
+    fn annotations_share_the_song_directory_and_are_validated_independently() {
         use sha2::{Digest, Sha256};
         let fixture = Fixture::new();
+        let song = CacheKey {
+            filename: "歌 名.live.MP3".into(),
+            ..key()
+        };
         let bytes = b"[00:01]example".to_vec();
         let mut key = PsLyricsKey {
-            connection: "a".repeat(64),
-            audio_id: 42,
+            folder_name: song.folder_name.clone(),
+            filename: song.filename.clone(),
             hash: format!("{:x}", Sha256::digest(&bytes)),
         };
         key.access(&fixture.root(), Some(bytes.clone())).unwrap();
+        fixture.save(&song);
+        let entry = fixture.entry(&song);
+        let path = entry.join("歌 名.live.ps.lrc");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(!fixture.root().join("annotations").exists());
         assert_eq!(key.access(&fixture.root(), None).unwrap(), bytes);
-        key.connection = "b".repeat(64);
-        assert!(key.access(&fixture.root(), None).is_err());
-        key.connection = "a".repeat(64);
-        key.hash = "c".repeat(64);
+        let updated = b"[00:02]updated".to_vec();
+        key.hash = format!("{:x}", Sha256::digest(&updated));
         assert!(key.access(&fixture.root(), None).is_err());
         assert!(key.access(&fixture.root(), Some(bytes)).is_err());
+        key.access(&fixture.root(), Some(updated.clone())).unwrap();
+        assert_eq!(fs::read(path).unwrap(), updated);
+        let cached = cached_files(&entry, &song).unwrap();
+        assert_eq!(
+            fs::read_to_string(cached.lyrics_path.unwrap()).unwrap(),
+            "[00:01]歌词"
+        );
     }
 
     #[test]

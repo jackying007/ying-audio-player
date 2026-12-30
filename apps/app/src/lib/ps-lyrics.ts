@@ -10,18 +10,17 @@ async function networkLyrics(audio: AudioInfo, signal: AbortSignal) {
   const { serverUrl, token } = useNetworkSettings.getState()
   const { id: audioId, psLrcLink: link, psLyricsHash: hash } = audio
   if (!link || !hash || !link.startsWith(serverUrl + '/api/')) throw new Error('请刷新网络列表')
+  const key = { folderName: audio.folderName ?? '', filename: audio.filename ?? '', hash }
   if (usesNativePlayback) {
     const data = await invoke<ArrayBuffer | number[]>('plugin:native-playback|load_ps_lyrics', {
       audioId,
       link,
-      hash,
+      key,
       serverUrl,
       token
     })
     return new Uint8Array(data)
   }
-  const connection = await fileHash(new TextEncoder().encode(JSON.stringify([serverUrl, token])))
-  const key = { connection, audioId, hash }
   const command = 'plugin:network-cache|ps_lyrics_cache'
   const cached = await invoke<ArrayBuffer>(command, { key }).catch(() => undefined)
   signal.throwIfAborted()

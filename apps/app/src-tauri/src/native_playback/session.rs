@@ -809,7 +809,7 @@ async fn load_ps_lyrics(
     app: AppHandle,
     audio_id: i64,
     link: String,
-    hash: String,
+    key: crate::network_cache::PsLyricsKey,
     server_url: String,
     token: String,
 ) -> Result<tauri::ipc::Response, String> {
@@ -828,18 +828,10 @@ async fn load_ps_lyrics(
         || !url
             .query_pairs()
             .filter_map(|(k, v)| (k == "hash").then_some(v))
-            .eq([hash.as_str()])
+            .eq([key.hash.as_str()])
     {
         return Err("无效的音标版本".into());
     }
-    let key = crate::network_cache::PsLyricsKey {
-        connection: http::digest(
-            &serde_json::to_vec(&[expected.server_url, expected.token])
-                .map_err(|e| e.to_string())?,
-        ),
-        audio_id: audio_id as u64,
-        hash,
-    };
     tokio::select! {
         biased;
         _ = settings.changed() => Err("服务端设置已变更，请刷新列表".into()),

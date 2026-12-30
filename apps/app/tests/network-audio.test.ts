@@ -60,6 +60,7 @@ let localReadHook: (() => Promise<Uint8Array>) | undefined
 const localMediaRequests: { command: string; audioId: number }[] = []
 type DiskEntry = { audioPath: string; lyricsPath: string | null }
 const diskEntries = new Map<string, DiskEntry>()
+const psCacheRequests: unknown[] = []
 let diskWriteError = false
 let diskWriteHook: (() => Promise<void>) | undefined
 let diskReadHook: ((key: NetworkCacheKey) => Promise<DiskEntry | null>) | undefined
@@ -97,6 +98,10 @@ mock.module('@tauri-apps/api/core', () => ({
       return bytes.slice().buffer
     }
     if (command.startsWith('plugin:local-audio|') && localInvokeHook) return localInvokeHook(command, input)
+    if (command === 'plugin:network-cache|ps_lyrics_cache') {
+      psCacheRequests.push(input)
+      return
+    }
     if (command === 'plugin:network-cache|read_cache') {
       const args = input as { key: NetworkCacheKey }
       return diskReadHook ? diskReadHook(args.key) : (diskEntries.get(JSON.stringify(args.key)) ?? null)
@@ -252,6 +257,7 @@ beforeEach(() => {
   cachedMap.clear()
   files.clear()
   diskEntries.clear()
+  psCacheRequests.length = 0
   diskWriteError = false
   diskWriteHook = undefined
   diskReadHook = undefined
@@ -1405,6 +1411,18 @@ test('a missing local annotation falls back and can be retried when replaying th
   await playAudio(song)
   await Bun.sleep(0)
   expect(useAudioStore.getState().currentPsLrc).toBe('[00:02]annotation')
+})
+
+test('network annotations use the song folder and filename for both cache reads and writes', async () => {
+  const { loadPsLyrics } = await import('../src/lib/ps-lyrics')
+  const lyrics = '[00:01]annotation'
+  const data = new TextEncoder().encode(lyrics)
+  const hash = await fileHash(data)
+  const remote = toNetworkAudio({ ...row, filename: '歌 名.live.MP3', psLyricsHash: hash })
+  fetchHandler = async () => new Response(lyrics)
+  expect(await loadPsLyrics(remote, new AbortController().signal)).toBe(lyrics)
+  const key = { folderName: '我的音乐', filename: '歌 名.live.MP3', hash }
+  expect(psCacheRequests).toEqual([{ key }, { key, data }])
 })
 
 test('a late network annotation cannot replace the next song, and a hash change reloads only lyrics', async () => {
