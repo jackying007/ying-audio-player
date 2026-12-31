@@ -29,8 +29,8 @@ android {
         applicationId = "ying.audio.player"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "3000").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.3.0")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "3001").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.3.1")
     }
     signingConfigs {
         create("release") {
