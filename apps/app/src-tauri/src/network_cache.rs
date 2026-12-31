@@ -50,8 +50,9 @@ pub(crate) struct Identity {
 struct Record {
     hash: String,
     size: u64,
+    // Covers use the audio hash for versioning and a local digest for their bytes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    mime: Option<String>,
+    content_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     modified_ns: Option<u64>,
 }
@@ -192,8 +193,8 @@ impl Files {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
-    fn matches(&self, kind: Kind, hash: &str) -> bool {
-        self.manifest.records.get(&kind).is_some_and(|record| {
+    fn matching_record(&self, kind: Kind, hash: &str) -> Option<&Record> {
+        self.manifest.records.get(&kind).filter(|record| {
             record.hash == hash
                 && (1..=kind.limit() as u64).contains(&record.size)
                 && file_size(&self.path(kind)) == Some(record.size)
@@ -213,7 +214,7 @@ impl Files {
         hash: &str,
         file: tempfile::NamedTempFile,
         size: u64,
-        mime: Option<String>,
+        content_hash: Option<String>,
     ) -> Result<()> {
         let path = self.path(kind);
         self.forget(kind)?;
@@ -223,7 +224,7 @@ impl Files {
             Record {
                 hash: hash.to_owned(),
                 size,
-                mime,
+                content_hash,
                 modified_ns: if kind == Kind::Audio {
                     modified(&path)
                 } else {
@@ -245,10 +246,7 @@ impl Entry {
     pub fn copy_audio(&self, hash: &str, destination: &Path) -> Option<()> {
         let _guard = self.lock.lock().ok()?;
         let mut files = self.location.open(false).ok()?;
-        if !files.matches(Kind::Audio, hash) {
-            return None;
-        }
-        let record = files.manifest.records.get_mut(&Kind::Audio)?;
+        let record = files.matching_record(Kind::Audio, hash)?;
         let stamp = modified(&files.file);
         if fs::copy(&files.file, destination).ok()? != record.size {
             return None;
@@ -259,33 +257,30 @@ impl Entry {
             if format!("{:x}", hasher.finalize()) != hash {
                 return None;
             }
-            record.modified_ns = stamp;
+            files.manifest.records.get_mut(&Kind::Audio)?.modified_ns = stamp;
             let _ = files.commit();
         }
         Some(())
     }
     pub fn read(&self, kind: Kind, hash: &str) -> Option<Vec<u8>> {
-        let bytes = {
+        let (bytes, expected) = {
             let _guard = self.lock.lock().ok()?;
             let files = self.location.open(false).ok()?;
-            if !files.matches(kind, hash) {
-                return None;
-            }
-            read_bounded(&files.path(kind), kind.limit())?
+            let record = files.matching_record(kind, hash)?;
+            let expected = match kind {
+                // Older v2 covers have no digest. Fetch them again instead of trusting disk bytes.
+                Kind::Cover => record.content_hash.clone()?,
+                _ => record.hash.clone(),
+            };
+            (read_bounded(&files.path(kind), kind.limit())?, expected)
         };
-        if kind == Kind::Cover {
-            cover_mime(&bytes).ok()?;
-        } else if digest(&bytes) != hash {
-            return None;
-        }
-        Some(bytes)
+        (digest(&bytes) == expected).then_some(bytes)
     }
     pub fn publish(
         &self,
         kind: Kind,
         hash: &str,
         bytes: &[u8],
-        mime: Option<String>,
         current: impl Fn() -> bool,
     ) -> Result<()> {
         if !valid_hash(hash) || bytes.is_empty() || bytes.len() > kind.limit() {
@@ -297,13 +292,14 @@ impl Entry {
         // Stage large files without blocking other resources. A cancelled write
         // must leave the previous manifest and all published files intact.
         let dir = entry_directory(&self.location.root, &self.location.folder, true)?;
+        let content_hash = (kind == Kind::Cover).then(|| digest(bytes));
         let file = stage(&dir, bytes)?;
         let _guard = self.lock.lock().map_err(|e| e.to_string())?;
         if !current() {
             return Ok(());
         }
         let mut files = self.location.open(true)?;
-        files.store(kind, hash, file, bytes.len() as u64, mime)
+        files.store(kind, hash, file, bytes.len() as u64, content_hash)
     }
     pub fn remove(&self, kind: Kind, current: impl Fn() -> bool) -> Result<()> {
         let _guard = self.lock.lock().map_err(|e| e.to_string())?;
@@ -410,19 +406,6 @@ pub(crate) fn file_size(path: &Path) -> Option<u64> {
     (metadata.is_file() && !metadata.file_type().is_symlink()).then_some(metadata.len())
 }
 
-pub(crate) fn cover_mime(bytes: &[u8]) -> Result<String> {
-    let invalid = || "封面格式无效或无法解码".to_string();
-    let format = image::guess_format(bytes).map_err(|_| invalid())?;
-    let mut reader = image::ImageReader::with_format(io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    reader.limits(limits);
-    reader.decode().map_err(|_| invalid())?;
-    Ok(format.to_mime_type().to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,7 +427,7 @@ mod tests {
         }
     }
     fn save(e: &Entry, k: Kind, data: &[u8]) {
-        e.publish(k, &digest(data), data, None, || true).unwrap()
+        e.publish(k, &digest(data), data, || true).unwrap()
     }
     fn copy(e: &Entry, root: &Path) -> Option<Vec<u8>> {
         let dest = root.join("stage.mp3");
@@ -552,22 +535,13 @@ mod tests {
         let e = entry(tmp.path());
         let png = include_bytes!("../icons/32x32.png");
         let hash = digest(b"audio");
-        e.publish(
-            Kind::Cover,
-            &hash,
-            png,
-            Some(cover_mime(png).unwrap()),
-            || true,
-        )
-        .unwrap();
-        let path = e.location.open(false).unwrap().path(Kind::Cover);
+        e.publish(Kind::Cover, &hash, png, || true).unwrap();
+        let files = e.location.open(false).unwrap();
+        let path = files.path(Kind::Cover);
         assert_eq!(fs::read(&path).unwrap(), png);
-        assert_eq!(
-            e.location.open(false).unwrap().manifest.records[&Kind::Cover]
-                .mime
-                .as_deref(),
-            Some("image/png")
-        );
+        let record = &files.manifest.records[&Kind::Cover];
+        assert_eq!(record.hash, hash);
+        assert_eq!(record.content_hash, Some(digest(png)));
         save(&e, Kind::Audio, b"audio");
         assert_eq!(e.read(Kind::Cover, &hash).unwrap(), png);
         assert!(e.read(Kind::Cover, &digest(b"changed")).is_none());
@@ -584,7 +558,7 @@ mod tests {
         let files = e.location.open(false).unwrap();
         let before = fs::read(&files.marker).unwrap();
         let active = std::cell::Cell::new(true);
-        e.publish(Kind::Audio, &digest(b"changed"), b"changed", None, || {
+        e.publish(Kind::Audio, &digest(b"changed"), b"changed", || {
             active.replace(false)
         })
         .unwrap();
@@ -611,7 +585,7 @@ mod tests {
         fs::remove_file(files.path(Kind::Lyrics)).unwrap();
         fs::create_dir(files.path(Kind::Lyrics)).unwrap();
         assert!(e
-            .publish(Kind::Lyrics, &digest(b"new"), b"new", None, || true)
+            .publish(Kind::Lyrics, &digest(b"new"), b"new", || true)
             .is_err());
         assert_eq!(copy(&e, tmp.path()).unwrap(), b"audio");
         assert_eq!(e.location.open(false).unwrap().manifest.records.len(), 2);
@@ -648,9 +622,7 @@ mod tests {
         for name in ["CON.mp3", "LPT1.mp3", "COM¹.mp3"] {
             assert!(safe_name(name).starts_with('_'))
         }
-        assert!(e
-            .publish(Kind::Audio, "../bad", b"audio", None, || true)
-            .is_err());
+        assert!(e.publish(Kind::Audio, "../bad", b"audio", || true).is_err());
         assert!(Location::new(
             tmp.path().into(),
             e.location.identity.clone(),

@@ -563,7 +563,7 @@ impl Session {
         );
         tauri::async_runtime::spawn_blocking(move || {
             if request
-                .publish(&bytes, None, || active.load(Ordering::Acquire))
+                .publish(&bytes, || active.load(Ordering::Acquire))
                 .is_err()
             {
                 let _ = sender.send(Message::CacheFailed(generation));

@@ -11,26 +11,10 @@ use std::{
         Arc, Mutex, Weak,
     },
 };
-use tokio::sync::{OnceCell, Semaphore, SemaphorePermit};
+use tokio::sync::OnceCell;
 
 type Result<T> = std::result::Result<T, String>;
 type Bytes = Arc<Vec<u8>>;
-
-// A decoded cover can be much larger than its compressed bytes. Keep the
-// permit with the blocking task, even when a list row stops awaiting it.
-async fn cover_permit(kind: Kind) -> Option<SemaphorePermit<'static>> {
-    static DECODERS: Semaphore = Semaphore::const_new(2);
-    if kind == Kind::Cover {
-        Some(
-            DECODERS
-                .acquire()
-                .await
-                .expect("cover semaphore stays open"),
-        )
-    } else {
-        None
-    }
-}
 
 // The registry protects only reservations. Network requests never take a disk lock.
 #[derive(Default)]
@@ -184,14 +168,9 @@ impl Request {
     fn is_current(&self) -> bool {
         self.current.load(Ordering::Acquire)
     }
-    pub fn publish(
-        &self,
-        bytes: &[u8],
-        mime: Option<String>,
-        active: impl Fn() -> bool,
-    ) -> Result<()> {
+    pub fn publish(&self, bytes: &[u8], active: impl Fn() -> bool) -> Result<()> {
         if let Some(entry) = &self.entry {
-            entry.publish(self.kind, &self.hash, bytes, mime, || {
+            entry.publish(self.kind, &self.hash, bytes, || {
                 self.is_current() && active()
             })?;
         }
@@ -217,9 +196,7 @@ impl Resource {
         // Audio hits are copied directly to a per-session staging file.
         if kind != Kind::Audio {
             let request = request.clone();
-            let permit = cover_permit(kind).await;
             if let Ok(Some(bytes)) = tauri::async_runtime::spawn_blocking(move || {
-                let _permit = permit;
                 request.entry.as_ref()?.read(kind, &request.hash)
             })
             .await
@@ -242,21 +219,18 @@ impl Resource {
             return Err("媒体文件为空".into());
         }
         let request = request.clone();
-        let permit = cover_permit(kind).await;
         tauri::async_runtime::spawn_blocking(move || {
             if !request.is_current() {
                 return Err("媒体版本已变更".into());
             }
-            let (bytes, mime) = if kind == Kind::Cover {
-                let mime = network_cache::cover_mime(&bytes)?;
-                (bytes, Some(mime))
+            let bytes = if kind == Kind::Cover {
+                bytes
             } else {
-                (http::verified(bytes, Some(&request.hash))?, None)
+                http::verified(bytes, Some(&request.hash))?
             };
-            drop(permit);
             // MP3 publication waits for the playback engine's ready notification.
             if kind != Kind::Audio {
-                let _ = request.publish(&bytes, mime, || true);
+                let _ = request.publish(&bytes, || true);
             }
             Ok(Arc::new(bytes))
         })
@@ -348,6 +322,56 @@ mod tests {
             .load(&client)
             .await
             .is_err());
+    }
+    #[tokio::test]
+    async fn legacy_cover_is_refetched_without_decoding_or_discarding_other_resources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = b"opaque cover bytes";
+        let (conn, server) = serve(bytes);
+        let track = track(&tmp, &conn);
+        let hash = digest(b"audio");
+        let url = format!("{}/api/audio/7?kind=cover&hash={hash}", conn.server_url);
+        let cache = Resources::default();
+        let cover = cache
+            .resource(&track, &conn, Kind::Cover, &url, None)
+            .unwrap();
+        let entry = cover.request.entry.as_ref().unwrap();
+        entry
+            .publish(Kind::Audio, &hash, b"audio", || true)
+            .unwrap();
+        let lyrics_hash = digest(b"lyrics");
+        entry
+            .publish(Kind::Lyrics, &lyrics_hash, b"lyrics", || true)
+            .unwrap();
+
+        let dir = tmp.path().join("network-cache/音乐");
+        let marker = dir.join("歌曲.MP3.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+        let png = include_bytes!("../../icons/32x32.png");
+        fs::write(dir.join("歌曲.MP3.cover"), png).unwrap();
+        manifest["cover"] = serde_json::json!({
+            "hash": hash, "size": png.len(), "mime": "image/png"
+        });
+        fs::write(&marker, manifest.to_string()).unwrap();
+
+        assert!(entry.read(Kind::Cover, &hash).is_none());
+        assert_eq!(
+            cover
+                .load(&http::client().unwrap())
+                .await
+                .unwrap()
+                .as_slice(),
+            bytes
+        );
+        server.join().unwrap();
+        let updated: serde_json::Value =
+            serde_json::from_slice(&fs::read(marker).unwrap()).unwrap();
+        assert_eq!(updated["cover"]["contentHash"], digest(bytes));
+        assert_eq!(updated["audio"], manifest["audio"]);
+        assert_eq!(updated["lyrics"], manifest["lyrics"]);
+        assert_eq!(entry.read(Kind::Cover, &hash).unwrap(), bytes);
+        assert_eq!(entry.read(Kind::Lyrics, &lyrics_hash).unwrap(), b"lyrics");
     }
     #[tokio::test]
     async fn unregistered_annotation_is_downloaded_then_reused() {
@@ -443,12 +467,12 @@ mod tests {
         );
         let other = cache.reserve(&other, Kind::Lyrics, &digest(b"new"));
         assert!(!Arc::ptr_eq(&e.lock, &other.entry.as_ref().unwrap().lock));
-        new.publish(b"new", None, || true).unwrap();
-        old.publish(b"old", None, || true).unwrap();
+        new.publish(b"new", || true).unwrap();
+        old.publish(b"old", || true).unwrap();
         assert_eq!(e.read(Kind::Lyrics, &new.hash).unwrap(), b"new");
         assert!(ann.is_current());
         cache.disconnect();
-        ann.publish(b"ann", None, || true).unwrap();
+        ann.publish(b"ann", || true).unwrap();
         assert!(e.read(Kind::PsLyrics, &ann.hash).is_none());
     }
     #[cfg(any(mobile, target_os = "windows", target_os = "macos"))]
@@ -481,7 +505,7 @@ mod tests {
             .await
             .is_err());
         let (request, bytes) = first.cache.unwrap();
-        request.publish(&bytes, None, || true).unwrap();
+        request.publish(&bytes, || true).unwrap();
         drop(request);
         let next = prepare().await.unwrap();
         assert!(next.cache.is_none());
