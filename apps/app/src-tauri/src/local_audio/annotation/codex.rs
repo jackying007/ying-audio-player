@@ -39,6 +39,9 @@ fn candidates() -> Vec<PathBuf> {
         PathBuf::from("/Applications/Codex.app/Contents/Resources/codex"),
         PathBuf::from("/opt/homebrew/bin/codex"),
         PathBuf::from("/usr/local/bin/codex"),
+        PathBuf::from(
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        ),
     ]);
     paths
 }

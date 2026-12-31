@@ -82,7 +82,7 @@ Tauri 自动启动 Vite 并打开窗口。Vite 固定使用 `http://localhost:14
 
 ### 桌面端日语罗马音标注
 
-1. 在桌面端「App 设置 → 日语罗马音标注」查看本机 Codex CLI 版本和登录状态。播放器会搜索 PATH，在 Windows 和 macOS 上还会查找 Codex 桌面应用内的 CLI。未找到或版本过旧时，点击「官方安装指南」完成安装或更新，再点「重新检测」。修改 PATH 后可能需要彻底退出并重启播放器。
+1. 在桌面端「App 设置 → 日语罗马音标注」查看本机 Codex CLI 版本和登录状态。播放器会搜索 PATH，在 Windows 和 macOS 上还会查找 Codex 桌面应用内的 CLI。macOS 也会查找 `/Applications/ChatGPT.app` 内置的 CLI。未找到或版本过旧时，点击「官方安装指南」完成安装或更新，再点「重新检测」。修改 PATH 后可能需要彻底退出并重启播放器。
 2. 已通过 ChatGPT 登录本机 Codex 的用户可直接使用。需要登录时点击「使用 ChatGPT 登录 Codex」，由本机 `codex login` 打开浏览器并管理凭据，播放器通过 `codex login status` 复查。标注无需配置音乐服务。
 3. 「标注模型」可选择 Codex 默认模型、本机模型列表中的型号或自定义模型 ID。列表优先读取本机 Codex 模型缓存，缺失时使用 CLI 内置列表，实际可用性以账号为准。播放器仅将模型选择保存在本机，指定型号后下次通过 `--model` 传给 CLI。
 4. 在 Windows、macOS 或 Linux 右键单首本地歌曲，选择「日语罗马音标注」。已有同名标注时先确认覆盖。播放器在独立临时目录以只读、临时会话模式运行 `codex exec`，通过标准输入发送完整 UTF-8 LRC（含译文和元数据），使用当前 ChatGPT 账号的 Codex 额度。提示词位于 `apps/app/src-tauri/src/local_audio/annotation/prompt.txt`。
