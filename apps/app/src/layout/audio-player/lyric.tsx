@@ -11,6 +11,7 @@ import { useAudioStore, ShowMode, setCurrentTime } from '@/store/audio-store'
 import { LyricText } from './lyric-text'
 
 const modeLabels: Record<LyricMode, string> = { original: '原文', annotated: '音标', reading: '纯音标' }
+const safeAreaTop = 'var(--android-top-inset, env(safe-area-inset-top, 0px))'
 
 function useLyricTrack(source: 'currentLrc' | 'currentPsLrc') {
   const content = useAudioStore(state => state[source])
@@ -76,7 +77,7 @@ export function Lyric() {
 
   return (
     <div
-      style={{ paddingTop: 'var(--android-top-inset, env(safe-area-inset-top, 0px))' }}
+      style={{ paddingTop: safeAreaTop }}
       className={cn(
         'fixed -bottom-full left-0 w-full h-full z-10 bg-accent transition-all duration-200 flex flex-col',
         showMode === ShowMode.Fullscreen && 'bottom-0',
@@ -136,7 +137,8 @@ export function Lyric() {
         <div
           role="group"
           aria-label="歌词显示"
-          className="absolute top-3 right-3 flex rounded-md border bg-background p-0.75"
+          style={{ top: `calc(${safeAreaTop} + var(--spacing) * 3)` }}
+          className="absolute right-3 flex rounded-md border bg-background p-0.75"
         >
           {modes.map(option => (
             <Button
