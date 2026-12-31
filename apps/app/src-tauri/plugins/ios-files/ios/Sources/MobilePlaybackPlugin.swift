@@ -153,6 +153,9 @@ final class MobilePlaybackPlugin: Plugin {
                 let values = (payload as? [String: Any]) ?? [:]
                 info[MPMediaItemPropertyTitle] = values["title"] as? String
                 info[MPMediaItemPropertyArtist] = values["artist"] as? String
+                if values["clearArtwork"] as? Bool == true {
+                    info.removeValue(forKey: MPMediaItemPropertyArtwork)
+                }
                 updateNowPlaying()
             case "artwork":
                 guard let path = payload as? String, let image = UIImage(contentsOfFile: path) else {

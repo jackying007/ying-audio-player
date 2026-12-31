@@ -1,10 +1,10 @@
 #[cfg(any(mobile, target_os = "windows", target_os = "macos", test))]
-mod cover;
-#[cfg(any(mobile, target_os = "windows", target_os = "macos", test))]
 mod http;
 #[cfg(any(mobile, target_os = "windows", target_os = "macos", test))]
 mod model;
 mod queue;
+#[cfg(any(mobile, target_os = "windows", target_os = "macos", test))]
+mod resources;
 
 #[cfg(any(mobile, target_os = "windows", target_os = "macos"))]
 mod media;

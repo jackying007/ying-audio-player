@@ -6,8 +6,8 @@ Bun workspace + Turborepo，包含 Tauri 桌面/Android/iOS 播放器和 Cloudfl
 
 - `apps/app`：Tauri 2、React 19、React Compiler、TypeScript、Vite、TanStack Router、Zustand、Tailwind CSS 4、shadcn/Radix。
 - 本地索引：`apps/app/src-tauri/src/local_audio.rs`；IPC：`src/lib/local-audio.ts`；文件夹与扫描：`src/store/app-store.ts`、`local-audio-store.ts`。
-- 播放：`src/store/audio-store.ts`、`src/lib/playback-queue.ts`、`src/layout/audio-player`；共用歌曲列表：`src/routes/-shared/audio-list.tsx`。
-- 网络：`src/lib/network-audio.ts`、`network-cache.ts`、`file-hash.ts`、`src/store/network-audio-store.ts`、`network-settings.ts`；磁盘缓存：`src-tauri/src/network_cache.rs`；页面：`src/routes/local`、`network`、`settings.tsx`。
+- 播放：`src/store/audio-store.ts`、`src/store/native-playback.ts`、`src-tauri/src/native_playback`、`src/layout/audio-player`；共用歌曲列表：`src/routes/-shared/audio-list.tsx`。
+- 网络：`src/lib/network-audio.ts`、`file-hash.ts`、`src/store/network-audio-store.ts`、`network-settings.ts`；网络资源加载与缓存：`src-tauri/src/native_playback/resources.rs`、`src-tauri/src/network_cache.rs`；页面：`src/routes/local`、`network`、`settings.tsx`。
 - `apps/server`：Workers + Hono + Drizzle + D1 + 私有 R2。入口 `src/main.ts` 管理鉴权、CORS、中间件和定时任务；`src/business/index.ts` 定义接口，`metadata.ts` 校验元数据，`cleanup.ts` 清理文件。
 
 ## 组件放置约定
@@ -22,11 +22,11 @@ Bun workspace + Turborepo，包含 Tauri 桌面/Android/iOS 播放器和 Cloudfl
 - 服务端 HTTP 请求统一使用 `@jying/http`，业务调用从 `@/api` 导入。音乐服务接口集中在 `apps/app/src/api/business/network.ts`，统一导出 `networkApi`。Windows、macOS、Android 和 iOS 的原生播放是例外，Rust 下载音频、歌词和封面，校验服务端路径、鉴权和 hash，并拒绝重定向。歌曲列表和系统媒体面板共用封面缓存。
 - GitHub 接口单独放在 `api/business/github.ts`，通过 `githubApi.latestRelease()` 检查更新。使用 `api/github-client.ts` 的独立请求实例，禁止附带音乐服务密钥。原生更新模块只从固定仓库下载本机匹配的安装包，限制 HTTPS 重定向，不向前端开放任意路径执行能力。
 - 沿用现有工厂格式，业务文件默认导出接收 `HttpRequest` 的函数，返回接口方法对象。`api/index.ts` 通过动态导入加载工厂并分别注入音乐服务和 GitHub 的请求实例。请求与响应类型统一放在 `api/types.ts`。
-- 接口方法按行为命名，如 `listFolders`、`createFolder`、`createUpload`、`commitUpload`；媒体下载使用 `getAudio`、`getLyrics`、`getPsLyrics`、`getCover`。
-- 业务方法使用相对 API 路径（如 `/folder/list`）；`http-client.ts` 统一从当前 App 设置读取服务端地址和密钥，拼接服务端地址及 `/api`，通过 `query.authToken` 传递原始密钥鉴权（不带 Bearer 前缀）。收到现有歌曲条目的完整媒体 URL 时，先通过 `mediaPath` 校验属于当前服务端并提取相对路径；共享请求钩子将 URL 已有查询参数合并到 `query`，保留 hash 参数并以当前设置覆盖 `authToken`。
-- JSON 请求体使用库的 `data`，查询参数使用 `query`，二进制上传使用 `body`。媒体方法通过 `responseType` 直接返回音频 `ArrayBuffer`、原文歌词文本、音标原始 `ArrayBuffer` 或封面 `Blob`，调用方直接使用解析后的数据。
+- 接口方法按行为命名，如 `listFolders`、`createFolder`、`createUpload`、`commitUpload`。网络媒体下载集中在原生播放器的 HTTP 模块中。
+- 业务方法使用相对 API 路径（如 `/folder/list`）；`http-client.ts` 统一从当前 App 设置读取服务端地址和密钥，拼接服务端地址及 `/api`，通过 `query.authToken` 传递原始密钥鉴权（不带 Bearer 前缀）。共享请求钩子将 URL 已有查询参数合并到 `query`，并以当前设置覆盖 `authToken`。
+- JSON 请求体使用库的 `data`，查询参数使用 `query`，二进制上传使用 `body`。
 - 服务端错误统一为文本；`afterError` 使用 `Response.text()` 读取错误消息，空内容使用带状态码的默认提示，构造保留 `status`、`statusText` 的 `HttpError`。业务按需检查 `HttpError.status`。
-- `signal` 仅在调用方实际需要取消请求时添加并透传，如播放、封面加载和同步；`listFolders`、`listAudios` 保持无 `signal` 参数。连接级取消统一由 `http-client.ts` 维护，与调用方信号合并；地址或密钥变化时取消旧连接请求。
+- `signal` 仅在调用方实际需要取消请求时添加并透传，如文件夹同步；`listFolders`、`listAudios` 保持无 `signal` 参数。连接级取消统一由 `http-client.ts` 维护，与调用方信号合并；地址或密钥变化时取消旧连接请求。
 - Store 和组件负责业务编排、状态与缓存，接口路径、请求发送及响应解析集中在 API 层；新增或调整接口时同步更新调用处及相关网络测试，测试中的错误响应也使用文本。
 
 ## 安装与启动
@@ -98,7 +98,7 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - Windows 启动时在当前用户的开始菜单创建或更新「嘤嘤播放器」快捷方式，系统媒体控件用它解析应用名称和图标。开发版使用独立的「嘤嘤播放器 (Dev)」快捷方式。
 - 最小化、切换应用或锁屏时继续播放。点击主窗口 `X` 会隐藏窗口并继续播放。Windows 使用系统托盘，macOS 隐藏 Dock 中的运行图标并使用菜单栏图标。左键点击托盘或菜单栏图标，或从右键菜单选择「显示主窗口」，可恢复窗口。macOS 恢复窗口时重新显示 Dock 图标。右键选择「退出」会停止播放、清理系统媒体信息与播放临时文件。托盘初始化失败时，点击 `X` 直接退出。
 - 输出设备变化时暂停，重新连接后可手动继续。系统休眠期间由操作系统管理音频，唤醒后同步状态。
-- 本地歌曲按索引 ID 读取原文件，播放不复制音乐目录。Linux 和浏览器预览使用 WebView 后端。
+- 本地歌曲按索引 ID 读取原文件，播放不复制音乐目录。Linux 和浏览器预览不提供播放功能。
 - Windows 上运行 `cargo check` 和 `cargo test`，系统媒体面板与媒体键使用 Release 安装版人工验证。macOS 上用同样的 Rust 命令检查 AVPlayer 适配，系统媒体控件另做人工验收。
 
 ### Android
@@ -110,7 +110,7 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - Android 原生目录访问位于 `src-tauri/plugins/android-files`。通过系统目录选择器持久授权，只扫描所选目录直接子文件；Android 系统限制选择存储根目录、Download 根目录等位置时，应选择其下的音乐文件夹。取消选择不改索引；撤销授权后重新导入原文件夹恢复访问，授权失效的刷新保留旧索引。
 - URI 是不透明标识；文件夹名和原始 `filename` 来自文档提供者。播放和同步都按歌曲 ID 查询索引，禁止解析 URI 拼接文件名。同步通过 `localAudio.readAudio/readLyrics` 读取，播放将临时文件交给原生播放器。读取结束或播放器释放文件后清理临时副本，不永久复制导入目录。
 - Android 包名统一为 `ying.audio.player`。SQLite 与 `network-cache` 直接位于 `Android/data/ying.audio.player/`；原生层通过 `getExternalFilesDir(null)` 取得系统创建目录的父目录，不硬编码存储盘路径，不申请全盘权限。外部存储不可写时报错，不回退内部目录；卸载仍清除这些数据。更换包名视为新应用，旧包私有数据、设置及目录授权不自动迁移，需重新配置和导入。Windows 和 Linux 使用可执行文件同目录。
-- 移动端原生播放直接读取和写入磁盘缓存。保留的移动缓存 IPC 走 JSON，二进制数据分为最多 64 KiB 的有序数据块，收齐并校验总长度后发布完成标记。
+- 移动端原生播放直接读取和写入磁盘缓存。音频和缓存文件不经前端 IPC 传输。
 - 使用 Media3 原生播放服务，支持切后台或锁屏后连续播放，以及通知栏、锁屏和耳机的播放控制。从最近任务划掉 App 时停止播放并清理通知。返回键先关闭弹层与侧栏，再收起全屏歌词，再返回历史页面，无历史时退出 App。
 - 原生代码测试：完成一次 Tauri Android 构建生成依赖配置后，在 `src-tauri/gen/android` 执行 `./gradlew.bat :tauri-plugin-android-files:testDebugUnitTest`；这些 JVM 单元测试不启动 App 或模拟器。改动 Kotlin、Rust、IPC 后同步检查两端类型和 capabilities。
 
@@ -132,12 +132,13 @@ iOS 和 Android 在主界面单指右滑展开侧边栏、左滑关闭，松手�
 - 同步按文件夹名称精确合并、按「文件夹 + 去掉末尾 .mp3 的文件名」匹配歌曲（扩展名忽略大小写）；同名覆盖，云端独有歌曲保留。上传音频、原文歌词、音标、封面和本地歌曲元数据，不提交本地数据库 ID、绝对路径、`scanError` 或整个 SQLite 文件。
 - 保存音频 `hash`、可空的原文 `lyricsHash` 和音标 `psLyricsHash`，分别为文件原始内容的 SHA-256；不保存封面 hash。封面取自音频内嵌图片，随音频 hash 更新。创建上传返回 `requiredFiles` 和 `unchanged`；音频、原文和音标分别去重并补传缺失文件，完全一致时跳过；仅元数据变化复用对象。上传及提交时核对 R2 实际音频、原文和音标摘要。
 - 同步逐首执行并显示成功、跳过及失败数量；普通文件失败继续，鉴权失败停止。同一文件夹同步期间禁用重复同步和刷新。索引声明有歌词却读取失败时，该歌曲同步失败；无原文或封面时覆盖会清除相应旧关联。本地无音标或旧客户端未提供音标时保留云端标注。索引中有音标但读取失败时该曲同步失败。新版客户端向旧服务端同步音标时会提示升级。
-- 网络播放通过查询参数 `authToken` 携带密钥下载完整音频。原生平台由播放器读取临时文件，WebView 后端转为 Blob 播放；封面按需加载，歌词或封面失败不阻止音频。音频上限 50 MiB、原文和音标各 1 MiB、封面 10 MiB。
-- 网络音标与歌曲缓存放在同一目录，例如 `network-cache/我的音乐/歌名.mp3` 对应 `歌名.ps.lrc`。音标独立异步读取，按 `psLyricsHash` 校验。只更新音标不会使音频缓存失效。加载音标失败时仍可播放原文。
-- 原生平台按「磁盘 → 网络」读取并由 Rust 保存，WebView 后端按「内存 → 磁盘 → 网络」读取并通过二进制 IPC 保存。下载后开始播放，随后在后台写入各平台数据目录中的 `network-cache/<歌曲文件夹名>/<原始文件名>`。同目录保存同名 LRC 和以完整音频文件名加 `.json` 命名的完成标记。保留中文、空格和扩展名大小写，仅处理文件系统非法名称。Windows 和 Linux 开发缓存通常位于 `apps/app/src-tauri/target/debug/network-cache`，目录需可写。完成标记保存音频 hash、歌词 hash 和连接摘要，不含明文密钥。不同连接的同路径文件覆盖保存，只匹配当前连接的缓存。原生网络播放用独立的临时文件，播放器释放文件后清理。
-- 磁盘缓存按列表已有音频 hash 与歌词 hash 及歌词存在状态匹配，不额外请求标识。命中时不请求音频与歌词；文件夹和歌曲列表仍联网，暂不支持完整离线浏览。新版本覆盖原文件，无歌词时删除旧 LRC。缓存使用临时文件和完成标记；文件缺失、长度不符或读取失败时重新下载。歌词下载失败时播放音频并警告，不发布完整缓存；保存失败不阻止本次播放。可手动删除 `network-cache` 清理缓存。
-- 网络封面按连接和歌曲音频 hash 缓存。App 内共用有大小上限的内存缓存，原生平台的列表和系统媒体面板共用歌曲目录中的 `<原始文件名>.cover`。封面可独立于音频和歌词缓存，未命中时合并同一首歌的封面下载。
-- 本地和网络共用暂停、上一首/下一首、顺序/随机/单曲循环、进度、音量及歌词。WebView 后端使用请求序号防竞态并回收 Blob URL，原生平台由 Rust 维护队列和会话版本并忽略已取消的媒体加载；覆盖当前歌曲后同步更新当前条目及队列 hash。
+- Windows、macOS、Android 和 iOS 统一通过 Rust 原生播放器播放。网络资源先读磁盘，未命中时通过查询参数 `authToken` 下载。音频上限 50 MiB、原文和音标各 1 MiB、封面 10 MiB。原生播放器读取独立的播放临时文件，释放后清理。引擎就绪后后台保存 MP3。原文、音标和封面分别异步加载，失败不阻塞音频播放或缓存。切歌或更换连接时取消过期任务，刷新当前歌词保留播放进度和暂停状态。
+- 每首歌的文件放在 `network-cache/<歌曲文件夹名>/`。例如 `歌名.MP3` 对应 `歌名.lrc`、`歌名.ps.lrc`、`歌名.MP3.cover`（原始图片）和 `歌名.MP3.json`。保留中文、空格和扩展名大小写，仅处理文件系统非法名称。Windows 开发缓存通常位于 `apps/app/src-tauri/target/debug/network-cache`。
+- 第 2 版 JSON 清单记录连接摘要、文件夹 ID、歌曲 ID 及已保存的资源，不含明文密钥。四项资源可以分别存在。音频和封面使用列表的音频 `hash`，原文和音标使用各自的 `lyricsHash` 和 `psLyricsHash`。不同连接的同路径文件覆盖保存，仅匹配当前连接的清单。仅使用第 2 版清单中已登记的资源。旧版缓存不迁移，浏览或播放时按需重新下载。
+- 音频和两种歌词下载时按原始字节校验 SHA-256。读取检查版本和大小，音频修改时间变化或缺失时重新校验内容，两种歌词每次读盘均校验内容。封面校验图片格式和解码，支持 JPEG、PNG、GIF、WebP、BMP，宽高各不超过 8192 像素，解码分配上限为 128 MiB。缺失、版本不符或损坏时只重新下载对应资源。无原文时清除旧原文缓存。缓存保存失败不影响本次播放。文件夹和歌曲列表仍需联网，可手动删除 `network-cache` 清理缓存。
+- 同一首歌同一版本的并发资源请求合并。先写临时文件，再按歌曲路径加锁，复核任务有效性并合并最新清单，分别原子替换资源和清单。
+- 网络列表和系统媒体面板共用原生封面缓存。Rust 同时最多解码两张网络封面。当前歌曲更换或移除封面时清除系统面板旧图。本地封面没有版本链接，刷新文件夹时重新读取。前端另保留 16 MiB 的网络封面内存缓存，删除云端文件夹后释放对应封面。
+- 本地和网络共用暂停、上一首/下一首、顺序/随机/单曲循环、进度、音量及歌词。Rust 维护队列和会话版本，忽略已取消的媒体加载。覆盖当前歌曲后同步更新当前条目及队列 hash。
 - 地址和密钥保存在 localStorage 的 `ying-audio-player-network`；音量、播放模式和歌词偏好保存在 `ying-audio-player-settings`。修改连接配置时终止旧网络请求、停止网络播放并释放网络缓存，本地播放不受影响。
 
 - 同步先计算 hash，再通过 `POST /api/upload/check` 每批最多 100 首批量比较 hash、元数据、未完成上传和 R2 文件存在状态；只对需要更新的歌曲创建上传会话。上传前重新读取并校验文件未变化，批量比较失败终止同步。计算 hash 和上传时在当前歌曲行底部显示加载条。

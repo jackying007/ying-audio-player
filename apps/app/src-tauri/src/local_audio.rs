@@ -121,8 +121,6 @@ pub struct AudioInfo {
     file_size: Option<i64>,
     has_cover: bool,
     scan_error: Option<String>,
-    #[serde(rename = "type")]
-    mime: &'static str,
 }
 
 #[derive(Serialize)]
@@ -294,7 +292,6 @@ fn query_audios(db: &Connection, folder_id: i64) -> Result<Vec<AudioInfo>> {
             has_ps_lyrics: row.get(13)?,
             has_cover: row.get(10)?,
             scan_error: row.get(11)?,
-            mime: "audio/mpeg",
         })
     })
     .map_err(db_error)?
@@ -673,25 +670,17 @@ fn indexed_file(db: &Connection, audio_id: i64, lyrics: bool) -> Result<String> 
 }
 
 #[cfg(mobile)]
-pub(crate) fn materialize_for_playback(
-    app: &tauri::AppHandle,
-    id: i64,
-    lyrics: bool,
-) -> Result<TemporaryFile> {
+pub(crate) fn materialize_for_playback(app: &tauri::AppHandle, id: i64) -> Result<TemporaryFile> {
     let db = open_database(&database_path(app)?)?;
-    let path = indexed_file(&db, id, lyrics)?;
+    let path = indexed_file(&db, id, false)?;
     drop(db);
     mobile_files::materialize(app, &path)
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-pub(crate) fn desktop_playback_path(
-    app: &tauri::AppHandle,
-    id: i64,
-    lyrics: bool,
-) -> Result<PathBuf> {
+pub(crate) fn desktop_playback_path(app: &tauri::AppHandle, id: i64) -> Result<PathBuf> {
     let db = open_database(&database_path(app)?)?;
-    let path = PathBuf::from(indexed_file(&db, id, lyrics)?);
+    let path = PathBuf::from(indexed_file(&db, id, false)?);
     if !path.is_file() {
         return Err("本地文件不存在或无法读取".into());
     }
@@ -710,11 +699,11 @@ fn indexed_annotation(db: &Connection, audio_id: i64) -> Result<String> {
     .ok_or_else(|| "歌曲没有音标，请刷新列表".into())
 }
 
-async fn read_indexed_file(
+async fn indexed_bytes(
     app: tauri::AppHandle,
     audio_id: i64,
     lookup: fn(&Connection, i64) -> Result<String>,
-) -> Result<tauri::ipc::Response> {
+) -> Result<Vec<u8>> {
     let database = database_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let path = lookup(&open_database(&database)?, audio_id)?;
@@ -722,9 +711,7 @@ async fn read_indexed_file(
         let temporary = mobile_files::materialize(&app, &path)?;
         #[cfg(mobile)]
         let path = &temporary.0;
-        fs::read(path)
-            .map(tauri::ipc::Response::new)
-            .map_err(|e| format!("无法读取文件：{e}"))
+        fs::read(path).map_err(|e| format!("无法读取文件：{e}"))
     })
     .await
     .map_err(db_error)?
@@ -732,7 +719,9 @@ async fn read_indexed_file(
 
 #[tauri::command]
 pub async fn read_audio(app: tauri::AppHandle, audio_id: i64) -> Result<tauri::ipc::Response> {
-    read_indexed_file(app, audio_id, |db, id| indexed_file(db, id, false)).await
+    indexed_bytes(app, audio_id, |db, id| indexed_file(db, id, false))
+        .await
+        .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -741,10 +730,20 @@ pub async fn read_lyrics(
     audio_id: i64,
     annotated: Option<bool>,
 ) -> Result<tauri::ipc::Response> {
-    read_indexed_file(
+    lyrics_bytes(app, audio_id, annotated.unwrap_or(false))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+pub(crate) async fn lyrics_bytes(
+    app: tauri::AppHandle,
+    audio_id: i64,
+    annotated: bool,
+) -> Result<Vec<u8>> {
+    indexed_bytes(
         app,
         audio_id,
-        if annotated.unwrap_or(false) {
+        if annotated {
             indexed_annotation
         } else {
             |db, id| indexed_file(db, id, true)

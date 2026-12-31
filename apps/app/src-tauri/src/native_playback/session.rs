@@ -1,11 +1,13 @@
 use super::{
-    cover::CoverCache,
     http, media,
     model::{Connection, PlayState, Snapshot, Song, Source},
     queue::{Mode, Queue, Step},
+    resources::{Request, Resources, Track},
 };
+use crate::network_cache::Kind;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -110,14 +112,14 @@ enum Message {
     Command(Command, oneshot::Sender<Option<Snapshot>>),
     Event(EngineEvent),
     Prepared(u64, Result<media::Prepared, String>),
+    Lyrics(u64, Kind, Result<String, String>),
     Artwork(u64, Result<tempfile::TempPath, String>),
     CacheFailed(u64),
 }
 
 struct CachePublication {
-    key: crate::network_cache::CacheKey,
-    bytes: Vec<u8>,
-    lyrics: Option<String>,
+    request: Arc<Request>,
+    bytes: Arc<Vec<u8>>,
 }
 
 #[derive(Clone)]
@@ -146,7 +148,9 @@ struct Session {
     file: Option<media::File>,
     cache_publication: Option<CachePublication>,
     artwork: Option<tempfile::TempPath>,
-    jobs: Vec<AbortHandle>,
+    audio_job: Option<AbortHandle>,
+    sidecars: HashMap<Kind, (u64, AbortHandle)>,
+    sidecar_id: u64,
     active: Arc<AtomicBool>,
     attached: bool,
 }
@@ -175,7 +179,9 @@ impl Session {
             file: None,
             cache_publication: None,
             artwork: None,
-            jobs: vec![],
+            audio_job: None,
+            sidecars: HashMap::new(),
+            sidecar_id: 0,
             active: Arc::new(AtomicBool::new(true)),
             attached: false,
         }
@@ -259,7 +265,10 @@ impl Session {
         self.active.store(false, Ordering::Release);
         self.cache_publication = None;
         self.active = Arc::new(AtomicBool::new(true));
-        for job in self.jobs.drain(..) {
+        if let Some(job) = self.audio_job.take() {
+            job.abort()
+        }
+        for (_, (_, job)) in self.sidecars.drain() {
             job.abort();
         }
         self.snapshot.generation += 1;
@@ -298,6 +307,14 @@ impl Session {
         self.load(song, 0.0, true).await;
     }
 
+    fn staging_dir(&mut self, app: &AppHandle) -> Result<std::path::PathBuf, String> {
+        let dir = match &self.stage {
+            Some(dir) => dir,
+            None => self.stage.insert(media::staging(app)?),
+        };
+        Ok(dir.path().to_owned())
+    }
+
     async fn load(&mut self, song: Song, position: f64, autoplay: bool) {
         self.cancel_load();
         self.wants_play = autoplay;
@@ -307,6 +324,7 @@ impl Session {
         self.snapshot.current_time = position;
         self.snapshot.duration = song.duration_ms.map(|ms| ms / 1000.0);
         self.snapshot.current_lrc = None;
+        self.snapshot.current_ps_lrc = None;
         self.snapshot.error = None;
         self.snapshot.warning = None;
         self.publish();
@@ -334,67 +352,172 @@ impl Session {
         self.file = None;
         self.artwork = None;
         let Some(app) = self.app.clone() else { return };
-        let network = song.source == Source::Network;
-        if (network || song.has_cover) && self.stage.is_none() {
-            match media::staging(&app) {
-                Ok(stage) => self.stage = Some(stage),
-                Err(error) if network => {
+        let network_media = if song.source == Source::Network {
+            match (self.client.clone(), self.staging_dir(&app)) {
+                (Err(error), _) | (_, Err(error)) => {
                     self.fail(error).await;
                     return;
                 }
-                Err(_) => self.warn("封面加载失败"),
-            }
-        }
-        let directory = self.stage.as_ref().map(|stage| stage.path().to_owned());
-        let network_media = if network {
-            match (&self.client, &directory) {
-                (Ok(client), Some(directory)) => {
-                    Some((client.clone(), directory.clone(), self.connection.clone()))
-                }
-                (Err(error), _) => {
-                    self.fail(error.clone()).await;
-                    return;
-                }
-                _ => {
-                    self.fail("无法创建播放临时目录".into()).await;
-                    return;
+                (Ok(client), Ok(directory)) => {
+                    let resource = app.state::<Resources>().resource(
+                        &Track::song(&app, &self.connection, &song),
+                        &self.connection,
+                        Kind::Audio,
+                        &song.link,
+                        song.hash.as_deref(),
+                    );
+                    Some((client, directory, resource))
                 }
             }
         } else {
             None
         };
         let generation = self.snapshot.generation;
-        if let Some(directory) = directory.filter(|_| song.has_cover) {
-            let (app, client, song, connection, sender) = (
-                app.clone(),
-                network_media.as_ref().map(|(client, _, _)| client.clone()),
-                song.clone(),
-                self.connection.clone(),
-                self.sender.clone(),
-            );
-            let task = tauri::async_runtime::spawn(async move {
-                let result = media::artwork(app, client, directory, song, connection).await;
-                let _ = sender.send(Message::Artwork(generation, result));
-            });
-            self.jobs.push(task.inner().abort_handle());
-        }
+        let sidecars = song.clone();
         let sender = self.sender.clone();
         let task = tauri::async_runtime::spawn(async move {
             let result = match network_media {
-                Some((client, directory, connection)) => {
-                    media::prepare_network(app, client, directory, song, connection).await
-                }
+                Some((client, directory, resource)) => match resource {
+                    Ok(remote) => media::prepare_network(client, directory, remote).await,
+                    Err(error) => Err(error),
+                },
                 None => media::prepare_local(app, song).await,
             };
             let _ = sender.send(Message::Prepared(generation, result));
         });
-        self.jobs.push(task.inner().abort_handle());
+        self.audio_job = Some(task.inner().abort_handle());
+        self.refresh_sidecars(&sidecars, None);
+    }
+
+    fn refresh_sidecars(&mut self, song: &Song, previous: Option<&Song>) {
+        let network = song.source == Source::Network;
+        let track = self
+            .app
+            .as_ref()
+            .filter(|_| network)
+            .map(|app| Track::song(app, &self.connection, song));
+        for (kind, present, link, hash) in [
+            (
+                Kind::Lyrics,
+                song.has_lyrics,
+                Some(song.lrc_link.as_str()),
+                song.lyrics_hash.as_deref(),
+            ),
+            (
+                Kind::PsLyrics,
+                song.has_ps_lyrics,
+                song.ps_lrc_link.as_deref(),
+                song.ps_lyrics_hash.as_deref(),
+            ),
+            (
+                Kind::Cover,
+                song.has_cover,
+                song.cover_link.as_deref(),
+                song.hash.as_deref(),
+            ),
+        ] {
+            if let Some(old) = previous {
+                let unchanged = match kind {
+                    Kind::Lyrics => {
+                        network && old.has_lyrics == present && old.lrc_link == song.lrc_link
+                    }
+                    Kind::PsLyrics => {
+                        network
+                            && old.has_ps_lyrics == present
+                            && old.ps_lrc_link == song.ps_lrc_link
+                    }
+                    Kind::Cover => old.can_reuse_cover(song),
+                    _ => unreachable!(),
+                };
+                if unchanged {
+                    continue;
+                }
+            }
+            if let Some((_, job)) = self.sidecars.remove(&kind) {
+                job.abort()
+            }
+            match kind {
+                Kind::Lyrics => self.snapshot.current_lrc = None,
+                Kind::PsLyrics => self.snapshot.current_ps_lrc = None,
+                _ => {}
+            }
+            let Some(app) = self.app.clone() else {
+                continue;
+            };
+            if !present {
+                if let Some(track) = &track {
+                    app.state::<Resources>().remove(track, kind)
+                }
+                continue;
+            }
+            let resource = track.as_ref().map(|track| {
+                app.state::<Resources>().resource(
+                    track,
+                    &self.connection,
+                    kind,
+                    link.unwrap_or_default(),
+                    hash,
+                )
+            });
+            self.sidecar_id += 1;
+            let id = self.sidecar_id;
+            let client = self.client.clone();
+            let sender = self.sender.clone();
+            let task = if kind == Kind::Cover {
+                let Ok(dir) = self.staging_dir(&app) else {
+                    self.warn("封面加载失败");
+                    continue;
+                };
+                let song = song.clone();
+                tauri::async_runtime::spawn(async move {
+                    let result = media::artwork(app, client.ok(), dir, song, resource).await;
+                    let _ = sender.send(Message::Artwork(id, result));
+                })
+            } else {
+                let audio_id = song.id;
+                tauri::async_runtime::spawn(async move {
+                    let result = media::lyrics(app, client, audio_id, kind, resource).await;
+                    let _ = sender.send(Message::Lyrics(id, kind, result));
+                })
+            };
+            self.sidecars
+                .insert(kind, (id, task.inner().abort_handle()));
+        }
+    }
+
+    fn finish_sidecar(&mut self, kind: Kind, id: u64) -> bool {
+        if !self
+            .sidecars
+            .get(&kind)
+            .is_some_and(|(current, _)| *current == id)
+        {
+            return false;
+        }
+        self.sidecars.remove(&kind);
+        true
+    }
+
+    fn apply_lyrics(&mut self, id: u64, kind: Kind, result: Result<String, String>) {
+        if !self.finish_sidecar(kind, id) {
+            return;
+        }
+        if kind == Kind::PsLyrics {
+            self.snapshot.current_ps_lrc = result.ok();
+        } else {
+            match result {
+                Ok(text) => self.snapshot.current_lrc = Some(text),
+                Err(_) => {
+                    self.warn("歌词加载失败，请重试播放");
+                    return;
+                }
+            }
+        }
+        self.publish();
     }
 
     async fn prepared(&mut self, prepared: Result<media::Prepared, String>) {
         let media::Prepared {
             file,
-            lyrics,
             warning,
             cache,
         } = match prepared {
@@ -421,27 +544,28 @@ impl Session {
             self.fail(error).await;
             return;
         }
-        self.snapshot.current_lrc.clone_from(&lyrics);
         if let Some(warning) = warning {
             self.warn(&warning);
         } else {
             self.publish();
         }
-        self.cache_publication = cache.map(|(key, bytes)| CachePublication { key, bytes, lyrics });
+        self.cache_publication = cache.map(|(request, bytes)| CachePublication { request, bytes });
     }
 
     fn publish_cache(&mut self) {
-        let Some(CachePublication { key, bytes, lyrics }) = self.cache_publication.take() else {
+        let Some(CachePublication { request, bytes }) = self.cache_publication.take() else {
             return;
         };
-        let Some(app) = self.app.clone() else { return };
         let (sender, active, generation) = (
             self.sender.clone(),
             self.active.clone(),
             self.snapshot.generation,
         );
         tauri::async_runtime::spawn_blocking(move || {
-            if crate::network_cache::publish_playback(&app, key, bytes, lyrics, &active).is_err() {
+            if request
+                .publish(&bytes, None, || active.load(Ordering::Acquire))
+                .is_err()
+            {
                 let _ = sender.send(Message::CacheFailed(generation));
             }
         });
@@ -504,10 +628,16 @@ impl Session {
         let Some(queue_changed) = self.snapshot.refresh_folder(folder, source, audios) else {
             return;
         };
+        let mut clear_artwork = false;
         if queue_changed {
             self.reset_queue();
         }
-        if let Some(current) = &self.snapshot.current_audio_info {
+        if let Some(current) = self
+            .snapshot
+            .current_audio_info
+            .clone()
+            .filter(|song| song.in_folder(folder, source))
+        {
             if let Some(song) = self
                 .snapshot
                 .audio_list
@@ -515,28 +645,34 @@ impl Session {
                 .find(|song| song.key() == current.key())
                 .cloned()
             {
-                if !song.same_media(current) {
+                if !song.same_audio(&current) {
                     self.active.store(false, Ordering::Release);
                     if self.file.is_none() && self.snapshot.is_loading {
                         self.load(song, 0.0, self.wants_play).await;
                         return;
                     }
                 }
+                clear_artwork = self.artwork.is_some() && !song.can_reuse_cover(&current);
+                self.refresh_sidecars(&song, Some(&current));
                 self.snapshot.current_audio_info = Some(song);
             }
         }
         if self.attached {
             let _ = self.native("controls", self.controls()).await;
             if let Some(song) = &self.snapshot.current_audio_info {
-                let _ = self
+                let result = self
                     .native(
                         "metadata",
                         json!({
                             "title": song.title.as_deref().unwrap_or(&song.name),
                             "artist": song.artist,
+                            "clearArtwork": clear_artwork,
                         }),
                     )
                     .await;
+                if clear_artwork && result.is_ok() {
+                    self.artwork = None;
+                }
             }
         }
         self.publish();
@@ -580,7 +716,12 @@ impl Session {
             Command::Connection { server_url, token } => {
                 let connection = Connection { server_url, token };
                 if self.connection != connection {
-                    self.media_connection.send_replace(connection.clone());
+                    self.media_connection.send_modify(|settings| {
+                        if let Some(app) = &self.app {
+                            app.state::<Resources>().disconnect();
+                        }
+                        *settings = connection.clone();
+                    });
                     self.connection = connection;
                     if self.snapshot.disconnect_network() {
                         self.stop().await;
@@ -747,7 +888,8 @@ impl Session {
                 Message::Prepared(generation, result) if self.snapshot.is_current(generation) => {
                     self.prepared(result).await
                 }
-                Message::Artwork(generation, result) if self.snapshot.is_current(generation) => {
+                Message::Lyrics(id, kind, result) => self.apply_lyrics(id, kind, result),
+                Message::Artwork(id, result) if self.finish_sidecar(Kind::Cover, id) => {
                     match result {
                         Ok(file) => {
                             if self
@@ -804,56 +946,20 @@ struct MediaAccess {
     client: Result<reqwest::Client, String>,
 }
 
-#[tauri::command]
-async fn load_ps_lyrics(
-    app: AppHandle,
-    audio_id: i64,
-    link: String,
-    key: crate::network_cache::PsLyricsKey,
-    server_url: String,
-    token: String,
-) -> Result<tauri::ipc::Response, String> {
-    let access = app.state::<MediaAccess>();
-    let mut settings = access.connection.clone();
-    let expected = Connection { server_url, token };
-    tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        settings.wait_for(|s| *s == expected),
-    )
-    .await
-    .map_err(|_| "服务端设置已变更")?
-    .map_err(|_| "原生播放会话已关闭")?;
-    let url = http::media_url(&expected, &link, audio_id, "psLyrics")?;
-    if audio_id <= 0
-        || !url
-            .query_pairs()
-            .filter_map(|(k, v)| (k == "hash").then_some(v))
-            .eq([key.hash.as_str()])
-    {
-        return Err("无效的音标版本".into());
-    }
-    tokio::select! {
-        biased;
-        _ = settings.changed() => Err("服务端设置已变更，请刷新列表".into()),
-        result = async {
-            if let Ok(bytes) = key.cached(&app, None).await {
-                return Ok(tauri::ipc::Response::new(bytes));
-            }
-            let client = access.client.as_ref().map_err(Clone::clone)?;
-            let bytes = http::verified(http::fetch(client,url,1024 * 1024).await?,Some(&key.hash))?;
-            let _ = key.cached(&app,Some(bytes.clone())).await;
-            Ok(tauri::ipc::Response::new(bytes))
-        } => result
-    }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CoverSong {
+    id: i64,
+    folder_id: i64,
+    folder_name: Option<String>,
+    filename: Option<String>,
 }
 
 #[tauri::command]
 async fn load_cover(
     app: AppHandle,
-    audio_id: i64,
+    song: CoverSong,
     cover_link: String,
-    folder_name: Option<String>,
-    filename: Option<String>,
     server_url: String,
     token: String,
 ) -> Result<tauri::ipc::Response, String> {
@@ -869,20 +975,26 @@ async fn load_cover(
     .map_err(|_| "服务端设置已变更，请刷新列表")?
     .map_err(|_| "原生播放会话已关闭")?;
     let client = access.client.as_ref().map_err(Clone::clone)?;
-    let cache = app.state::<CoverCache>();
+    let track = Track::new(
+        crate::network_cache::cache_root(&app).ok(),
+        &expected,
+        song.folder_id,
+        song.id,
+        song.folder_name.as_deref(),
+        song.filename.as_deref(),
+    );
+    let resource = {
+        let connection = settings.borrow_and_update();
+        if *connection != expected {
+            return Err("服务端设置已变更，请刷新列表".into());
+        }
+        app.state::<Resources>()
+            .resource(&track, &connection, Kind::Cover, &cover_link, None)?
+    };
     tokio::select! {
         biased;
         _ = settings.changed() => Err("服务端设置已变更，请刷新列表".into()),
-        bytes = cache.load(
-            crate::network_cache::cache_root(&app).ok(),
-            client,
-            &expected,
-            audio_id,
-            &cover_link,
-            folder_name.as_deref().zip(filename.as_deref()),
-        ) => {
-            bytes.map(tauri::ipc::Response::new)
-        }
+        bytes = resource.load(client) => bytes.map(|bytes|tauri::ipc::Response::new(bytes.as_ref().clone()))
     }
 }
 
@@ -932,7 +1044,7 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 exit: Default::default(),
             });
-            app.manage(CoverCache::default());
+            app.manage(Resources::default());
             let (media_connection, connection) = watch::channel(Connection::default());
             let client = http::client();
             app.manage(MediaAccess {
@@ -943,7 +1055,7 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             tauri::async_runtime::spawn(session.run(receiver));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![#![plugin(native_playback)] control, load_cover, load_ps_lyrics])
+        .invoke_handler(tauri::generate_handler![#![plugin(native_playback)] control, load_cover])
         .build()
 }
 
@@ -985,7 +1097,6 @@ mod tests {
         session
             .prepared(Ok(media::Prepared {
                 file: media::File::Staged(path),
-                lyrics: None,
                 warning: None,
                 cache: None,
             }))
@@ -1048,7 +1159,6 @@ mod tests {
         session
             .prepared(Ok(media::Prepared {
                 file: media::File::Staged(path),
-                lyrics: None,
                 warning: None,
                 cache: None,
             }))
@@ -1068,5 +1178,102 @@ mod tests {
         session.command(Command::Next).await;
         assert_eq!(session.snapshot.current_audio_info.as_ref().unwrap().id, 3);
         assert!(!saved_path.exists());
+    }
+
+    #[tokio::test]
+    async fn refreshing_artwork_clears_only_replaced_or_removed_covers() {
+        let (events, mut commands) = mpsc::unbounded_channel();
+        let (sender, _) = mpsc::unbounded_channel();
+        let (settings, _) = watch::channel(Connection::default());
+        let mut session =
+            Session::new(None, Engine::Test(events), sender, settings, http::client());
+        let mut remote = song(7);
+        remote.source = Source::Network;
+        remote.has_cover = true;
+        remote.cover_link = Some("v1".into());
+        session.snapshot.audio_list = vec![remote.clone()];
+        session.start(remote.clone()).await;
+        assert_eq!(commands.try_recv().unwrap().0, "begin");
+        remote.title = Some("updated".into());
+        for (link, clear) in [(Some("v1"), false), (Some("v2"), true), (None, true)] {
+            let file = tempfile::NamedTempFile::new().unwrap().into_temp_path();
+            let path = file.to_path_buf();
+            session.artwork = Some(file);
+            remote.has_cover = link.is_some();
+            remote.cover_link = link.map(String::from);
+            session
+                .update_folder(1, Source::Network, vec![remote.clone()])
+                .await;
+            assert_eq!(commands.try_recv().unwrap().0, "controls");
+            let (action, _, payload) = commands.try_recv().unwrap();
+            assert_eq!(action, "metadata");
+            assert_eq!(payload["clearArtwork"], clear);
+            assert_eq!(path.exists(), !clear);
+            assert!(commands.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn lyrics_can_arrive_on_either_side_of_audio_and_never_reset_the_player() {
+        let (events, mut commands) = mpsc::unbounded_channel();
+        let (sender, _) = mpsc::unbounded_channel();
+        let (settings, _) = watch::channel(Connection::default());
+        let mut session =
+            Session::new(None, Engine::Test(events), sender, settings, http::client());
+        let mut remote = song(7);
+        remote.source = Source::Network;
+        remote.has_lyrics = true;
+        remote.has_ps_lyrics = true;
+        remote.lrc_link = "v1".into();
+        remote.ps_lrc_link = Some("annotation".into());
+        session.snapshot.audio_list = vec![remote.clone()];
+        session.start(remote.clone()).await;
+        assert_eq!(commands.try_recv().unwrap().0, "begin");
+        let job = || tokio::spawn(std::future::pending::<()>()).abort_handle();
+        session.sidecars.insert(Kind::Lyrics, (1, job()));
+        session.sidecars.insert(Kind::PsLyrics, (2, job()));
+        session.apply_lyrics(2, Kind::PsLyrics, Ok("annotation".into()));
+        session
+            .prepared(Ok(media::Prepared {
+                file: media::File::Staged(tempfile::NamedTempFile::new().unwrap().into_temp_path()),
+                cache: None,
+                warning: None,
+            }))
+            .await;
+        assert_eq!(commands.try_recv().unwrap().0, "load");
+        assert_eq!(
+            session.snapshot.current_ps_lrc.as_deref(),
+            Some("annotation")
+        );
+        assert!(session.snapshot.current_lrc.is_none());
+        let generation = session.snapshot.generation;
+        session.snapshot.current_time = 42.0;
+        session.snapshot.state = PlayState::Paused;
+        remote.lrc_link = "v2".into();
+        session
+            .update_folder(1, Source::Network, vec![remote.clone()])
+            .await;
+        assert!(session.active.load(Ordering::Acquire));
+        assert_eq!(session.snapshot.generation, generation);
+        session.sidecars.insert(Kind::Lyrics, (3, job()));
+        session.apply_lyrics(1, Kind::Lyrics, Ok("old".into()));
+        assert!(session.snapshot.current_lrc.is_none());
+        session.apply_lyrics(3, Kind::Lyrics, Ok("updated".into()));
+        assert_eq!(session.snapshot.current_lrc.as_deref(), Some("updated"));
+        assert_eq!(
+            session.snapshot.current_ps_lrc.as_deref(),
+            Some("annotation")
+        );
+        assert_eq!(session.snapshot.current_time, 42.0);
+        assert!(session.snapshot.state == PlayState::Paused);
+        remote.has_lyrics = false;
+        session
+            .update_folder(1, Source::Network, vec![remote])
+            .await;
+        assert!(session.snapshot.current_lrc.is_none());
+        session.sidecars.insert(Kind::PsLyrics, (4, job()));
+        session.start(song(8)).await;
+        session.apply_lyrics(4, Kind::PsLyrics, Ok("late".into()));
+        assert!(session.snapshot.current_ps_lrc.is_none());
     }
 }

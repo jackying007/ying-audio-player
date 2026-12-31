@@ -4,15 +4,10 @@ import { localAudio } from '@/lib/local-audio'
 import { useNetworkSettings } from './network-settings'
 import { useAppStore } from './app-store'
 import { useLocalAudioStore } from './local-audio-store'
-import {
-  invalidateAudioCache,
-  playAudio,
-  removeNetworkFolderFromPlayback,
-  updatePlaybackFolder,
-  type AudioInfo
-} from './audio-store'
+import { playAudio, removeNetworkFolderFromPlayback, updatePlaybackFolder, type AudioInfo } from './audio-store'
 import { connectionSignal, networkApi, HttpError, type NetworkFolder, type UploadMetadata, type FileKind } from '@/api'
 import { toNetworkAudio } from '@/lib/network-audio'
+import { clearFolderCovers } from '@/lib/network-cover'
 
 type Entry = { audios?: AudioInfo[]; loading: boolean; error?: string }
 type SyncState = {
@@ -153,6 +148,7 @@ export async function removeNetworkFolder(folderId: number): Promise<boolean> {
     await networkApi.deleteFolder(folderId)
     if (signal.aborted) return false
     removedFolderIds.add(folderId)
+    clearFolderCovers(folderId)
     ++folderRequest
     audioRequests.delete(String(folderId))
     useNetworkAudioStore.setState(state => {
@@ -298,8 +294,6 @@ export async function syncLocalFolder(id: string) {
           }
           await networkApi.commitUpload(upload.id, signal)
           succeeded++
-          if (upload.requiredFiles.length !== 1 || upload.requiredFiles[0] !== 'psLyrics')
-            invalidateAudioCache(remote.id, 'network')
         }
       } catch (error) {
         if (signal.aborted || (error instanceof HttpError && (error.status === 401 || error.status === 503)))

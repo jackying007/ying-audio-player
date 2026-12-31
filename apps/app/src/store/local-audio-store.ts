@@ -1,13 +1,7 @@
 import { create } from 'zustand'
 import { localAudio } from '@/lib/local-audio'
 import { useAppStore } from './app-store'
-import {
-  type AudioInfo,
-  updatePlaybackFolder,
-  playAudio,
-  invalidateAudioCache,
-  removeLocalFolderFromPlayback
-} from './audio-store'
+import { type AudioInfo, updatePlaybackFolder, playAudio, removeLocalFolderFromPlayback } from './audio-store'
 import { useNetworkAudioStore } from './network-audio-store'
 
 type FolderAudio = {
@@ -57,7 +51,6 @@ export async function refreshFolder(folderId: string) {
   update(folderId, { refreshing: true, error: undefined, warnings: [] })
   try {
     const result = await localAudio.refreshFolder(Number(folderId))
-    invalidateAudioCache(Number(folderId))
     useAppStore.setState(state => ({
       localFolderList: state.localFolderList.map(folder => (folder.id === result.folder.id ? result.folder : folder))
     }))

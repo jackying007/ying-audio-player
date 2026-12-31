@@ -8,7 +8,6 @@
     "app-update:allow-build-info",
     "native-playback:allow-control",
     "native-playback:allow-load-cover",
-    "native-playback:allow-load-ps-lyrics",
     "opener:default",
     "dialog:default",
     "local-audio:allow-list-folders",
@@ -17,19 +16,6 @@
     "local-audio:allow-get-cover",
     "local-audio:allow-refresh-folder",
     "local-audio:allow-remove-folder",
-    "network-cache:allow-read-cache",
-    "network-cache:allow-ps-lyrics-cache",
-    "network-cache:allow-save-cache",
-    {
-      "identifier": "fs:scope",
-      "allow": [
-        {
-          "path": "/**"
-        }
-      ]
-    },
-    "fs:allow-read-file",
-    "fs:allow-read-text-file",
     "local-audio:allow-pick-folder",
     "local-audio:allow-read-audio",
     "local-audio:allow-read-lyrics"

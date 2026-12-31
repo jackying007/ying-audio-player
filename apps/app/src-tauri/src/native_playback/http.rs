@@ -1,6 +1,6 @@
 use super::model::Connection;
+use crate::network_cache::digest;
 use reqwest::{Client, Url};
-use sha2::{Digest, Sha256};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -92,10 +92,6 @@ pub(super) async fn fetch(client: &Client, url: Url, limit: usize) -> Result<Vec
     read_body(response, limit).await
 }
 
-pub(super) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
 pub(super) fn verified(bytes: Vec<u8>, expected: Option<&str>) -> Result<Vec<u8>> {
     if expected.is_some_and(|hash| digest(&bytes) == hash) {
         Ok(bytes)
@@ -122,22 +118,21 @@ mod tests {
     #[test]
     fn only_current_servers_media_route_receives_current_query_credentials() {
         let connection = connection("https://music.example".into());
-        let url = media_url(
-            &connection,
-            "https://music.example/api/audio/7?kind=audio&hash=abc&authToken=stale#ignored",
-            7,
-            "audio",
-        )
-        .unwrap();
-        assert_eq!(
-            url.query_pairs().into_owned().collect::<Vec<_>>(),
-            [
-                ("kind".into(), "audio".into()),
-                ("hash".into(), "abc".into()),
-                ("authToken".into(), connection.token.clone()),
-            ]
-        );
-        assert!(url.fragment().is_none());
+        for kind in ["audio", "lyrics", "psLyrics", "cover"] {
+            let link = format!(
+                "https://music.example/api/audio/7?kind={kind}&hash=abc&authToken=stale#ignored"
+            );
+            let url = media_url(&connection, &link, 7, kind).unwrap();
+            assert_eq!(
+                url.query_pairs().into_owned().collect::<Vec<_>>(),
+                [
+                    ("kind".into(), kind.into()),
+                    ("hash".into(), "abc".into()),
+                    ("authToken".into(), connection.token.clone())
+                ]
+            );
+            assert!(url.fragment().is_none());
+        }
         for invalid in [
             "http://music.example/api/audio/7?kind=audio",
             "https://other.example/api/audio/7?kind=audio",

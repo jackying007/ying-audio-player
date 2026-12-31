@@ -176,6 +176,9 @@ impl Player {
     }
 
     pub(super) fn metadata(&mut self, metadata: Metadata) -> Result<()> {
+        if metadata.clear_artwork {
+            self.cover = None;
+        }
         self.metadata = metadata;
         self.publish();
         Ok(())

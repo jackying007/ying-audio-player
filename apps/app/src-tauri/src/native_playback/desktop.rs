@@ -22,6 +22,8 @@ struct Metadata {
     title: String,
     artist: Option<String>,
     duration: Option<f64>,
+    #[serde(default, rename = "clearArtwork")]
+    clear_artwork: bool,
 }
 
 #[derive(Deserialize)]

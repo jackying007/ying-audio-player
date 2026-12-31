@@ -259,8 +259,14 @@ impl Player {
         native(self.player.SetVolume(value))
     }
 
-    pub(super) fn metadata(&self, metadata: Metadata) -> Result<()> {
+    pub(super) fn metadata(&mut self, metadata: Metadata) -> Result<()> {
         let updater = native(self.controls.DisplayUpdater())?;
+        if metadata.clear_artwork {
+            native(updater.SetThumbnail(None::<&RandomAccessStreamReference>))?;
+            if let Some(stream) = self.cover.take() {
+                let _ = stream.Close();
+            }
+        }
         if let Ok(id) = crate::windows_identity::process_app_id() {
             let _ = updater.SetAppMediaId(&id);
         }
@@ -484,7 +490,7 @@ fn activate_jack_interface<T: Interface>(part: &IPart) -> Option<T> {
     let mut interface = std::ptr::null_mut();
     // IPart::Activate transfers a reference of the requested interface on success.
     unsafe {
-        part.Activate(CLSCTX_INPROC_SERVER.0 as u32, &T::IID, Some(&mut interface))
+        part.Activate(CLSCTX_INPROC_SERVER.0, &T::IID, Some(&mut interface))
             .ok()?;
         (!interface.is_null()).then(|| T::from_raw(interface))
     }

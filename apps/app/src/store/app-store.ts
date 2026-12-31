@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { localAudio, type LocalAudioFolder } from '@/lib/local-audio'
 import { isLyricMode, type LyricMode } from '@/lib/lyrics'
-import { isPlayMode, type PlayMode } from '@/lib/playback-queue'
+import { isPlayMode, type PlayMode } from '@/lib/play-mode'
 
 type AppStore = {
   inited: boolean

@@ -1,10 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
-import { networkApi } from '@/api'
-import { usesNativePlayback } from '@/lib/native-platform'
 import type { AudioInfo } from '@/store/audio-store'
 import { useNetworkSettings } from '@/store/network-settings'
 
-type CoverSong = Pick<AudioInfo, 'id' | 'folderName' | 'filename'>
+type CoverSong = Pick<AudioInfo, 'id' | 'folderId' | 'folderName' | 'filename'>
 
 const maxBytes = 16 * 1024 * 1024
 
@@ -18,12 +16,9 @@ useNetworkSettings.subscribe((settings, previous) => {
 })
 
 async function load(audio: CoverSong, coverLink: string) {
-  if (!usesNativePlayback) return networkApi.getCover(coverLink)
   const { serverUrl, token } = useNetworkSettings.getState()
   const bytes = await invoke<ArrayBuffer | number[]>('plugin:native-playback|load_cover', {
-    audioId: audio.id,
-    folderName: audio.folderName,
-    filename: audio.filename,
+    song: { id: audio.id, folderId: audio.folderId, folderName: audio.folderName, filename: audio.filename },
     coverLink,
     serverUrl,
     token
@@ -31,9 +26,22 @@ async function load(audio: CoverSong, coverLink: string) {
   return new Blob([new Uint8Array(bytes)])
 }
 
+export function clearFolderCovers(folderId: number) {
+  const cache = currentCache
+  const prefix = `${folderId}:`
+  for (const [key, cover] of cache.covers) {
+    if (!key.startsWith(prefix)) continue
+    cache.covers.delete(key)
+    cache.bytes -= cover.size
+  }
+  for (const key of cache.loading.keys()) {
+    if (key.startsWith(prefix)) cache.loading.delete(key)
+  }
+}
+
 export function getNetworkCover(audio: CoverSong, coverLink: string) {
   const cache = currentCache
-  const key = usesNativePlayback ? JSON.stringify([coverLink, audio.folderName, audio.filename]) : coverLink
+  const key = `${audio.folderId}:${JSON.stringify([coverLink, audio.folderName, audio.filename])}`
   const existing = cache.covers.get(key)
   if (existing) {
     cache.covers.delete(key)
@@ -47,7 +55,7 @@ export function getNetworkCover(audio: CoverSong, coverLink: string) {
   const request = load(audio, coverLink)
     .then(cover => {
       if (cover.size === 0) throw new Error('歌曲封面为空')
-      if (cover.size <= maxBytes) {
+      if (cache.loading.get(key) === request && cover.size <= maxBytes) {
         for (const [oldKey, old] of cache.covers) {
           if (cache.bytes + cover.size <= maxBytes) break
           cache.covers.delete(oldKey)
@@ -58,7 +66,9 @@ export function getNetworkCover(audio: CoverSong, coverLink: string) {
       }
       return cover
     })
-    .finally(() => cache.loading.delete(key))
+    .finally(() => {
+      if (cache.loading.get(key) === request) cache.loading.delete(key)
+    })
   cache.loading.set(key, request)
   return request
 }

@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import type { AudioInfo, AudioStore, PlaybackStore } from './audio-store'
 import { useAppStore } from './app-store'
 import { useNetworkSettings } from './network-settings'
-import type { PlayMode } from '@/lib/playback-queue'
+import type { PlayMode } from '@/lib/play-mode'
 
 type Playlist = Pick<AudioStore, 'audioList' | 'playlistFolderId'>
 type Source = 'local' | 'network'
@@ -27,6 +27,7 @@ export type PlaybackSnapshot = {
   currentTime: number
   duration: number | null
   currentLrc: string | null
+  currentPsLrc: string | null
   error: string | null
   warning: string | null
 }
@@ -57,6 +58,7 @@ export function createNativePlayback({ useAudioStore, PlayState, ShowMode }: Pla
       currentTime: newerProgress ? state.currentTime : snapshot.currentTime,
       duration: newerProgress ? state.duration : (snapshot.duration ?? undefined),
       currentLrc: snapshot.currentLrc ?? undefined,
+      currentPsLrc: snapshot.currentPsLrc ?? undefined,
       error: snapshot.error ?? undefined,
       warning: snapshot.warning ?? undefined
     })
@@ -112,7 +114,7 @@ export function createNativePlayback({ useAudioStore, PlayState, ShowMode }: Pla
   }
 
   async function playAudio(audio: AudioInfo, playlist?: Playlist) {
-    if (audio.source !== 'network' && useAppStore.getState().removingFolderIds.includes(audio.folderId)) return
+    if (audio.source !== 'network' && useAppStore.getState().removingFolderIds.includes(audio.folderId)) return false
     return send({ kind: 'play', audio, playlist })
   }
   const pauseAudio = () => void send({ kind: 'pause' })
@@ -133,9 +135,6 @@ export function createNativePlayback({ useAudioStore, PlayState, ShowMode }: Pla
     void send({ kind: 'updateFolder', folderId, source, audios })
   }
 
-  function invalidateAudioCache(_folderId: number, _source?: Source) {
-    // Native playback retains only the current file and checks disk markers on every new load.
-  }
   const removeLocalFolderFromPlayback = (folderId: number) =>
     void send({ kind: 'removeFolder', source: 'local', folderId })
   const removeNetworkFolderFromPlayback = (folderId: number) =>
@@ -151,7 +150,6 @@ export function createNativePlayback({ useAudioStore, PlayState, ShowMode }: Pla
     playNextAudio,
     setCurrentTime,
     setVolume,
-    invalidateAudioCache,
     removeLocalFolderFromPlayback,
     removeNetworkFolderFromPlayback,
     updatePlaybackFolder,

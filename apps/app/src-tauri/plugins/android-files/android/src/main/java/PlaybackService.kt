@@ -228,6 +228,7 @@ class PlaybackService : MediaSessionService() {
                 val payload = args.getJSONObject("payload")
                 mediaTitle = payload.optString("title")
                 artist = if (payload.isNull("artist")) null else payload.optString("artist")
+                if (payload.optBoolean("clearArtwork")) artwork = null
                 updateMetadata()
             }
             "artwork" -> {

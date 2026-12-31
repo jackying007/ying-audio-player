@@ -4,6 +4,7 @@ mod desktop_tray;
 mod local_audio;
 #[cfg(any(mobile, target_os = "windows", target_os = "macos", test))]
 mod native_playback;
+#[cfg(any(mobile, target_os = "windows", target_os = "macos", test))]
 mod network_cache;
 mod storage;
 #[cfg(target_os = "windows")]
@@ -58,11 +59,9 @@ pub fn run() {
         });
     let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(app_update::init())
         .plugin(local_audio::init())
-        .plugin(network_cache::init())
         .build(context)
         .expect("error while running tauri application");
     app.run(|_app, _event| {

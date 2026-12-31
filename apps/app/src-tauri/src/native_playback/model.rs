@@ -24,6 +24,10 @@ pub(super) struct Song {
     pub(super) hash: Option<String>,
     pub(super) lyrics_hash: Option<String>,
     pub(super) has_lyrics: bool,
+    #[serde(default)]
+    pub(super) has_ps_lyrics: bool,
+    pub(super) ps_lyrics_hash: Option<String>,
+    pub(super) ps_lrc_link: Option<String>,
     pub(super) has_cover: bool,
     pub(super) name: String,
     pub(super) title: Option<String>,
@@ -47,10 +51,15 @@ impl Song {
         self.folder_id == folder && self.source == source
     }
 
-    pub(super) fn same_media(&self, other: &Self) -> bool {
-        self.link == other.link
-            && self.lrc_link == other.lrc_link
-            && self.cover_link == other.cover_link
+    pub(super) fn can_reuse_cover(&self, other: &Self) -> bool {
+        // Local covers have no versioned URL. Re-read them after a folder refresh.
+        self.has_cover == other.has_cover
+            && (!self.has_cover
+                || (self.cover_link.is_some() && self.cover_link == other.cover_link))
+    }
+
+    pub(super) fn same_audio(&self, other: &Self) -> bool {
+        self.link == other.link && self.hash == other.hash
     }
 }
 
@@ -83,6 +92,7 @@ pub(super) struct Snapshot {
     pub(super) current_time: f64,
     pub(super) duration: Option<f64>,
     pub(super) current_lrc: Option<String>,
+    pub(super) current_ps_lrc: Option<String>,
     pub(super) error: Option<String>,
     pub(super) warning: Option<String>,
 }
@@ -154,6 +164,14 @@ mod tests {
     }
 
     #[test]
+    fn local_cover_must_be_read_again_after_rescanning() {
+        let mut local = song("local", "");
+        assert!(local.can_reuse_cover(&local));
+        local.has_cover = true;
+        assert!(!local.can_reuse_cover(&local));
+    }
+
+    #[test]
     fn cloud_overwrite_updates_queue_version_without_resetting_the_order() {
         let original = song("network", "before");
         let mut snapshot = Snapshot {
@@ -166,7 +184,7 @@ mod tests {
             snapshot.refresh_folder(4, Source::Network, vec![song("network", "after")]),
             Some(false)
         );
-        assert!(!snapshot.audio_list[0].same_media(&original));
+        assert!(!snapshot.audio_list[0].same_audio(&original));
         assert_eq!(snapshot.audio_list[0].hash.as_deref(), Some("after"));
         assert_eq!(snapshot.audio_list[1].link, "file?hash=");
         assert!(snapshot.is_current(9));

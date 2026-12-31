@@ -20,6 +20,7 @@ test('foreground snapshot restores the native song, lyrics and progress without 
     currentTime: 13,
     duration: 200,
     currentLrc: '[00:13]Song',
+    currentPsLrc: '[00:13]Song(so)',
     error: null,
     warning: null
   }
@@ -32,6 +33,7 @@ test('foreground snapshot restores the native song, lyrics and progress without 
     playState: PlayState.Playing,
     currentAudioInfo: song,
     currentLrc: '[00:13]Song',
+    currentPsLrc: '[00:13]Song(so)',
     currentTime: 13
   })
 
@@ -40,6 +42,19 @@ test('foreground snapshot restores the native song, lyrics and progress without 
   applyPlaybackSnapshot({ ...current, revision: 23, state: 'paused', currentTime: 15 })
   expect(useAudioStore.getState()).toMatchObject({ playState: PlayState.Paused, currentTime: 17 })
 
-  applyPlaybackSnapshot({ ...current, revision: 26, generation: 4, currentAudioInfo: null, state: 'none' })
-  expect(useAudioStore.getState()).toMatchObject({ showMode: ShowMode.Hide, currentAudioInfo: undefined })
+  applyPlaybackSnapshot({
+    ...current,
+    revision: 26,
+    generation: 4,
+    currentAudioInfo: null,
+    currentLrc: null,
+    currentPsLrc: null,
+    state: 'none'
+  })
+  expect(useAudioStore.getState()).toMatchObject({
+    showMode: ShowMode.Hide,
+    currentAudioInfo: undefined,
+    currentLrc: undefined,
+    currentPsLrc: undefined
+  })
 })
