@@ -111,12 +111,21 @@ pub(super) struct GeneratedAnnotation {
     content: String,
 }
 
+#[derive(serde::Deserialize)]
+pub(super) enum AnnotationLanguage {
+    #[serde(rename = "ja")]
+    Japanese,
+    #[serde(rename = "ko")]
+    Korean,
+}
+
 #[tauri::command]
 pub(super) async fn generate_annotation(
     app: tauri::AppHandle,
     audio_id: i64,
     version: Option<String>,
     model: Option<String>,
+    language: AnnotationLanguage,
 ) -> Result<GeneratedAnnotation> {
     let database = database_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -134,7 +143,7 @@ pub(super) async fn generate_annotation(
         if source.trim_start_matches('\u{feff}').trim().is_empty() {
             return Err("歌词文件为空".into());
         }
-        let content = codex::annotate(&source, model.as_deref())?;
+        let content = codex::annotate(&source, model.as_deref(), language)?;
         Ok(GeneratedAnnotation { source, content })
     })
     .await

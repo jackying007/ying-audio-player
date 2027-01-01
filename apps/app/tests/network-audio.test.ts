@@ -712,7 +712,7 @@ test('document URI playback and sync use indexed IDs and preserve the original f
 test('annotation-only sync uses the indexed file and its own upload hash', async () => {
   prepareLocalRemoval()
   useLocalAudioStore.setState({ '1': { audios: [{ ...local, hasPsLyrics: true }] } })
-  const content = '[00:03]大人(お(o)と(to)な(na))'
+  const content = '[00:03]大人(お(o)と(to)な(na))\n[00:06]한(han)국(gu)어(geo)'
   const bytes = new TextEncoder().encode(content)
   files.set('ps:1', bytes)
   const psLyricsHash = await fileHash(bytes)

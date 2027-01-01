@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { cn } from 'cn'
 import { PageLoading } from '@/components/page-loading'
 import { AudioList, type AudioMenuTarget } from '@/routes/-shared/audio-list'
+import { annotationLanguages, type AnnotationLanguage } from '@/lib/annotation'
 import { isMobile } from '@/lib/platform'
 import { syncLocalFolder, useNetworkAudioStore } from '@/store/network-audio-store'
 import { useNetworkSettings } from '@/store/network-settings'
@@ -179,13 +180,14 @@ function LocalDetailPage() {
 function LocalAudioMenu({ target, onClose }: { target: AudioMenuTarget; onClose: () => void }) {
   const { id, name } = target.audio
   const navigate = Route.useNavigate()
-  const running = useAnnotationJobs(jobs => jobs.has(id))
+  const running = useAnnotationJobs(jobs => jobs.get(id))
 
-  async function annotate() {
-    const progress = toast.loading(`正在使用 Codex 标注「${name}」`)
+  async function annotate(language: AnnotationLanguage) {
+    const label = annotationLanguages[language]
+    const progress = toast.loading(`正在使用 Codex 为「${name}」标注${label}罗马音`)
     try {
-      const filename = await annotateSong(id, file =>
-        confirm(`「${file}」已存在。确认后将使用 Codex 重新生成，成功后覆盖原标注。`, {
+      const filename = await annotateSong(id, language, file =>
+        confirm(`「${file}」已存在。将从原歌词重新生成${label}罗马音，成功后覆盖整份标注，包括其他语言和手工标注。`, {
           title: '覆盖标注歌词',
           kind: 'warning',
           okLabel: '重新生成',
@@ -235,16 +237,19 @@ function LocalAudioMenu({ target, onClose }: { target: AudioMenuTarget; onClose:
           <FolderOpen />
           打开文件所在位置
         </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={running}
-          onPointerUp={event => {
-            if (event.button === 2) event.preventDefault()
-          }}
-          onSelect={annotate}
-        >
-          {running ? <LoaderCircle className="animate-spin" /> : <Languages />}
-          {running ? '标注中…' : '日语罗马音标注'}
-        </DropdownMenuItem>
+        {(['ja', 'ko'] as const).map(language => (
+          <DropdownMenuItem
+            key={language}
+            disabled={!!running}
+            onPointerUp={event => {
+              if (event.button === 2) event.preventDefault()
+            }}
+            onSelect={() => annotate(language)}
+          >
+            {running === language ? <LoaderCircle className="animate-spin" /> : <Languages />}
+            {annotationLanguages[language]}罗马音标注{running === language && '中…'}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )

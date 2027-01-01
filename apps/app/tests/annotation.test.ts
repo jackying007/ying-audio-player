@@ -30,26 +30,27 @@ function setup(version: string | null = null) {
 
 test('run Codex once for the selected song and save its entire output unchanged', async () => {
   const { target, generate, save, confirm } = setup()
-  const first = annotateSong(42, confirm)
-  expect(useAnnotationJobs.getState().has(42)).toBe(true)
-  expect(await annotateSong(42, confirm)).toBeUndefined()
+  const first = annotateSong(42, 'ja', confirm)
+  expect(useAnnotationJobs.getState().get(42)).toBe('ja')
+  expect(await annotateSong(42, 'ja', confirm)).toBeUndefined()
+  expect(await annotateSong(42, 'ko', confirm)).toBeUndefined()
   expect(await first).toBe('歌.ps.lrc')
   expect(useAnnotationJobs.getState().size).toBe(0)
   expect(target).toHaveBeenCalledWith(42)
   expect(confirm).not.toHaveBeenCalled()
-  expect(generate.mock.calls).toEqual([[42, null, null]])
+  expect(generate.mock.calls).toEqual([[42, null, null, 'ja']])
   expect(save).toHaveBeenCalledWith(42, original, annotated, null)
 })
 
 test('cancel before running Codex and pass the confirmed version on retry', async () => {
   const { generate, confirm, save } = setup('v1')
   confirm.mockResolvedValueOnce(false)
-  expect(await annotateSong(1, confirm)).toBeUndefined()
+  expect(await annotateSong(1, 'ja', confirm)).toBeUndefined()
   expect(confirm).toHaveBeenCalledWith('歌.ps.lrc')
   expect(generate).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
-  await annotateSong(1, confirm)
-  expect(generate).toHaveBeenCalledWith(1, 'v1', null)
+  await annotateSong(1, 'ja', confirm)
+  expect(generate).toHaveBeenCalledWith(1, 'v1', null, 'ja')
   expect(save).toHaveBeenCalledWith(1, original, annotated, 'v1')
 })
 
@@ -57,14 +58,14 @@ test('apply a selected Codex model on the next run and allow resetting to the CL
   const { generate, confirm } = setup()
   useAnnotationSettings.setState({ model: 'gpt-example' })
   try {
-    await annotateSong(1, confirm)
+    await annotateSong(1, 'ja', confirm)
   } finally {
     useAnnotationSettings.setState({ model: null })
   }
-  await annotateSong(2, confirm)
+  await annotateSong(2, 'ja', confirm)
   expect(generate.mock.calls).toEqual([
-    [1, null, 'gpt-example'],
-    [2, null, null]
+    [1, null, 'gpt-example', 'ja'],
+    [2, null, null, 'ja']
   ])
 })
 
@@ -101,29 +102,30 @@ test('return to the login prompt after Codex login is interrupted', async () => 
 test('missing lyrics, Codex failure, incomplete output and changes to translations preserve old files', async () => {
   const { target, generate, save, confirm } = setup('old')
   target.mockRejectedValueOnce(new Error('歌曲没有歌词'))
-  await expect(annotateSong(3, confirm)).rejects.toThrow('没有歌词')
+  await expect(annotateSong(3, 'ja', confirm)).rejects.toThrow('没有歌词')
   expect(generate).not.toHaveBeenCalled()
   generate.mockRejectedValueOnce(new Error('请使用 ChatGPT 登录 Codex'))
-  await expect(annotateSong(3, confirm)).rejects.toThrow('ChatGPT')
+  await expect(annotateSong(3, 'ja', confirm)).rejects.toThrow('ChatGPT')
   for (const content of ['', output, annotated.replace('我是', '你是')]) {
     generate.mockResolvedValueOnce({ source: original, content })
-    await expect(annotateSong(3, confirm)).rejects.toThrow()
+    await expect(annotateSong(3, 'ja', confirm)).rejects.toThrow()
   }
   expect(save).not.toHaveBeenCalled()
   save.mockRejectedValueOnce(new Error('写入失败'))
-  await expect(annotateSong(3, confirm)).rejects.toThrow('写入失败')
+  await expect(annotateSong(3, 'ja', confirm)).rejects.toThrow('写入失败')
   expect(useAnnotationJobs.getState().size).toBe(0)
-  expect(await annotateSong(3, confirm)).toBe('歌.ps.lrc')
+  expect(await annotateSong(3, 'ja', confirm)).toBe('歌.ps.lrc')
 })
 
 test('validation allows repeated tags, original parentheses, word readings, contracted sounds and gemination', () => {
+  const validateJapanese = (source: string, result: string) => validateAnnotation(source, result, 'ja')
   const source = '[00:01.1][00:02]大人 (Live) きゃきっと'
   const result = '[00:01.1][00:02]大人(お(o)と(to)な(na)) (Live) きゃ(kya)き(ki)っ(t)と(to)'
-  validateAnnotation(source + '\r\n' + source, result + '\n' + result)
-  validateAnnotation('は(ha)', 'は(ha)(ha)')
-  validateAnnotation('音楽\n音乐', '音(お(o)ん(n))楽(が(ga)く(ku))\n音乐')
-  validateAnnotation('私は（我是）', '私(わ(wa)た(ta)し(si))は(ha)（我是）')
-  expect(() => validateAnnotation('音乐', '音乐')).toThrow('未检测到')
+  validateJapanese(source + '\r\n' + source, result + '\n' + result)
+  validateJapanese('は(ha)', 'は(ha)(ha)')
+  validateJapanese('音楽\n音乐', '音(お(o)ん(n))楽(が(ga)く(ku))\n音乐')
+  validateJapanese('私は（我是）', '私(わ(wa)た(ta)し(si))は(ha)（我是）')
+  expect(() => validateJapanese('音乐', '音乐')).toThrow('未检测到')
   for (const invalid of [
     result.replace('00:01.1', '00:01.10'),
     result.replace('(Live)', ''),
@@ -133,7 +135,65 @@ test('validation allows repeated tags, original parentheses, word readings, cont
     '~~~\n' + result + '\n~~~',
     source
   ]) {
-    expect(() => validateAnnotation(source, invalid)).toThrow()
+    expect(() => validateJapanese(source, invalid)).toThrow()
   }
-  expect(() => validateAnnotation(original, annotated.replace('[ti:音楽]', '[ti:音楽(がく)]'))).toThrow()
+  expect(() => validateJapanese(original, annotated.replace('[ti:音楽]', '[ti:音楽(がく)]'))).toThrow()
+})
+
+test('Korean annotation replaces a confirmed sidecar only after validation and shares the selected model', async () => {
+  const { generate, confirm, save } = setup('old')
+  const source = '[00:01]한국어 こんにちは'
+  const content = '[00:01]한(han)국(gu)어(geo) こんにちは'
+  confirm.mockResolvedValueOnce(false)
+  expect(await annotateSong(4, 'ko', confirm)).toBeUndefined()
+  expect(generate).not.toHaveBeenCalled()
+  await expect(annotateSong(4, 'ko', confirm)).rejects.toThrow()
+  generate.mockResolvedValueOnce({ source, content: content.replace('(gu)', '') })
+  await expect(annotateSong(4, 'ko', confirm)).rejects.toThrow('不完整')
+  expect(save).not.toHaveBeenCalled()
+  generate.mockResolvedValueOnce({ source, content })
+  useAnnotationSettings.setState({ model: 'shared' })
+  try {
+    expect(await annotateSong(4, 'ko', confirm)).toBe('歌.ps.lrc')
+  } finally {
+    useAnnotationSettings.setState({ model: null })
+  }
+  expect(generate).toHaveBeenLastCalledWith(4, 'old', 'shared', 'ko')
+  expect(save.mock.calls).toEqual([[4, source, content, 'old']])
+  expect(useAnnotationJobs.getState().size).toBe(0)
+})
+
+test('the Korean Codex prompt demonstrates a complete, valid annotation', async () => {
+  const prompt = await Bun.file(
+    new URL('../src-tauri/src/local_audio/annotation/korean-prompt.txt', import.meta.url)
+  ).text()
+  const [, source, content] = prompt.split(/示例(?:输入|输出)\r?\n/)
+  expect(content).toContain('한(han)국(gu)어(geo)')
+  validateAnnotation(source, content, 'ko')
+})
+
+test('Korean readings cover each syllable without rewriting tags, translations or literal parentheses', () => {
+  const source = '[ti:학교]\n[00:01][00:02]K학교 (Live) <00:03.00>국물 123 あ\n[00:01]学校'
+  const result = source.replace('K학교', 'K학(hak)교(kkyo)').replace('국물', '국(gung)물(mul)')
+  validateAnnotation(source, result, 'ko')
+  validateAnnotation('가(ga) ㅋㅋ', '가(ga)(ga) ㅋㅋ', 'ko')
+  validateAnnotation('한국어'.normalize('NFD'), '한(han)국(gu)어(geo)'.normalize('NFD'), 'ko')
+  validateAnnotation('한국어 は', '한국어 は(ha)', 'ja')
+  expect(() => validateAnnotation('[ti:학교]あ', '[ti:학교]あ', 'ko')).toThrow('未检测到新增的韩语标注')
+  expect(() => validateAnnotation('가(ga)나', '가(ga)나(na)', 'ko')).toThrow()
+  for (const invalid of [
+    result.replace('학(hak)교(kkyo)', '학교(hakkkyo)'),
+    result.replace('(hak)', '(Hak)'),
+    result.replace('(hak)', '(-)'),
+    result.replace('(hak)', '(하(ha))'),
+    result.replace('국(gung)', '궁(gung)'),
+    result.replace('[ti:학교]', '[ti:학(hak)교(kkyo)]'),
+    result.replace('<00:03.00>', '<00:05.00>'),
+    result.replace('(Live)', ''),
+    result.replace('あ', 'あ(a)'),
+    result.replace('学校', '学(xue)校'),
+    result.split('\n').slice(0, 2).join('\n')
+  ]) {
+    expect(() => validateAnnotation(source, invalid, 'ko')).toThrow()
+  }
 })

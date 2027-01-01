@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { isMobile } from './platform'
+import type { AnnotationLanguage } from './annotation'
 import type { AudioInfo } from '@/store/audio-store'
 
 export type LocalAudioFolder = {
@@ -44,8 +45,13 @@ export const localAudio = {
   annotationTarget: (audioId: number) => invoke<AnnotationTarget>('plugin:local-audio|annotation_target', { audioId }),
   codexStatus: () => invoke<CodexStatus>('plugin:local-audio|codex_status'),
   codexLogin: () => invoke<void>('plugin:local-audio|codex_login'),
-  generateAnnotation: (audioId: number, version: string | null, model: string | null) =>
-    invoke<{ source: string; content: string }>('plugin:local-audio|generate_annotation', { audioId, version, model }),
+  generateAnnotation: (audioId: number, version: string | null, model: string | null, language: AnnotationLanguage) =>
+    invoke<{ source: string; content: string }>('plugin:local-audio|generate_annotation', {
+      audioId,
+      version,
+      model,
+      language
+    }),
   saveAnnotation: (audioId: number, source: string, content: string, version: string | null) =>
     invoke<void>('plugin:local-audio|save_annotation', { audioId, source, content, version }),
   listFolders: () => invoke<LocalAudioFolder[]>('plugin:local-audio|list_folders'),

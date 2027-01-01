@@ -48,6 +48,24 @@ test('respects spaces, punctuation, previous readings and script changes at each
   ])
 })
 
+test('both lyric modes align each Korean syllable separately from adjacent numbers and other scripts', () => {
+  const text = 'K사(sa)랑(rang)2해(hae)あ'
+  expect(parseLyricAnnotation(text)).toEqual([
+    'K',
+    { base: '사', reading: ['sa'] },
+    { base: '랑', reading: ['rang'] },
+    '2',
+    { base: '해', reading: ['hae'] },
+    'あ'
+  ])
+  for (const mode of ['annotated', 'reading'] as const) {
+    const html = renderToStaticMarkup(createElement(LyricText, { text, mode }))
+    expect(html).toContain('>sa</span>사</span>')
+    expect(html).toContain('>rang</span>랑</span>2')
+    expect(html).toContain('>hae</span>해</span>あ')
+  }
+})
+
 test('keeps malformed and unattached groups verbatim without consuming adjacent annotations', () => {
   for (const text of ['(Live)', '歌 (Live)', '歌()', '歌(  )', '歌(う( u )た', '歌)', '歌（うた）', '(歌(うた))']) {
     expect(parseLyricAnnotation(text)).toEqual([text])

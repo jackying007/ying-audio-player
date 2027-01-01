@@ -9,6 +9,7 @@ function trailingWord(text: string) {
     let kind = ''
     if (/[\p{Script=Han}々]/u.test(char)) kind = 'han'
     else if (/[\p{Script=Hiragana}\p{Script=Katakana}ー]/u.test(char)) kind = 'kana'
+    else if (/\p{Script=Hangul}/u.test(char)) kind = 'hangul'
     else if (/[\p{L}\p{N}]/u.test(char)) kind = 'word'
     else if (/\p{M}/u.test(char)) kind = previous
     if (kind !== previous) start = offset

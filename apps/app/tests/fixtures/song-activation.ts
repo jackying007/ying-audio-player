@@ -20,8 +20,8 @@ const showError = mock((_message: string, _options?: { action?: { onClick: () =>
 const navigate = mock((_options: { to: string; hash: string }) => {})
 mock.module('@tauri-apps/plugin-opener', () => ({ revealItemInDir: reveal }))
 mock.module('sonner', () => ({ toast: { error: showError, loading: mock(), success: mock() } }))
-const annotate = mock(async (_id: number) => '另一首 歌.ps.lrc')
-mock.module('../../src/store/annotation-store', () => ({ annotateSong: annotate, useAnnotationJobs: () => false }))
+const annotate = mock(async (_id: number, _language: string) => '另一首 歌.ps.lrc')
+mock.module('../../src/store/annotation-store', () => ({ annotateSong: annotate, useAnnotationJobs: () => undefined }))
 
 const { AudioList } = await import('../../src/routes/-shared/audio-list')
 const song = { id: 1, link: 'song', name: '歌曲', durationMs: null, fileSize: null } as AudioInfo
@@ -102,15 +102,21 @@ if (platform === 'desktop') {
   const menuElement = children[children.length - 1]
   assert.ok(menuElement && typeof menuElement.type === 'function')
   const menu = (menuElement.type as (props: unknown) => ReturnType<typeof AudioList>)(menuElement.props)
-  const [item, annotation] = menu.props.children[1].props.children
-  const annotationRelease = Object.assign(new Event('pointerup', { cancelable: true }), { button: 2 })
-  annotation.props.onPointerUp(annotationRelease)
-  assert.ok(annotationRelease.defaultPrevented)
+  const [item, [annotation, korean]] = menu.props.children[1].props.children
+  for (const option of [annotation, korean]) {
+    const annotationRelease = Object.assign(new Event('pointerup', { cancelable: true }), { button: 2 })
+    option.props.onPointerUp(annotationRelease)
+    assert.ok(annotationRelease.defaultPrevented)
+  }
   assert.equal(annotate.mock.calls.length, 0)
   await annotation.props.onSelect()
+  await korean.props.onSelect()
   assert.deepEqual(
-    annotate.mock.calls.map(([id]) => id),
-    [other.id]
+    annotate.mock.calls.map(([id, language]) => [id, language]),
+    [
+      [other.id, 'ja'],
+      [other.id, 'ko']
+    ]
   )
   const release = Object.assign(new Event('pointerup', { cancelable: true }), { button: 2 })
   item.props.onPointerUp(release)

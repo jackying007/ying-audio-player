@@ -29,10 +29,11 @@ export function CodexSettings() {
     <section id="codex" className="space-y-4 border-t pt-6 text-sm" aria-labelledby="codex-heading">
       <div className="space-y-1">
         <h2 id="codex-heading" className="text-base font-semibold">
-          日语罗马音标注
+          罗马音标注
         </h2>
         <p className="text-muted-foreground">
-          右键本地歌曲进行标注。本机 Codex CLI 会将整份歌词发送给所选模型，使用当前 ChatGPT 账号的 Codex 额度。
+          右键本地歌曲，选择日语或韩语罗马音标注。两种语言共用以下设置。本机 Codex CLI
+          会将整份歌词发送给所选模型，使用当前 ChatGPT 账号的 Codex 额度。
         </p>
       </div>
       <div className="space-y-3 rounded-lg border p-4">

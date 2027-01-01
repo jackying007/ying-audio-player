@@ -1,4 +1,4 @@
-use super::Result;
+use super::{AnnotationLanguage, Result};
 use std::{
     env, fs,
     io::{self, ErrorKind, Read, Write},
@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PROMPT: &str = include_str!("prompt.txt");
+const JAPANESE_PROMPT: &str = include_str!("prompt.txt");
+const KOREAN_PROMPT: &str = include_str!("korean-prompt.txt");
 
 fn candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
@@ -298,7 +299,12 @@ pub(super) fn login() -> Result<()> {
     Ok(())
 }
 
-fn exec_command(exe: &Path, cwd: &Path, model: Option<&str>) -> Result<Command> {
+fn exec_command(
+    exe: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+    language: AnnotationLanguage,
+) -> Result<Command> {
     let mut cmd = command(exe, cwd);
     cmd.args([
         "exec",
@@ -329,7 +335,10 @@ fn exec_command(exe: &Path, cwd: &Path, model: Option<&str>) -> Result<Command> 
         }
         cmd.args(["--model", model]);
     }
-    cmd.arg(PROMPT);
+    cmd.arg(match language {
+        AnnotationLanguage::Japanese => JAPANESE_PROMPT,
+        AnnotationLanguage::Korean => KOREAN_PROMPT,
+    });
     Ok(cmd)
 }
 
@@ -357,7 +366,11 @@ fn final_message(output: &[u8]) -> Result<String> {
     Err("Codex 输出中断，未保存标注".into())
 }
 
-pub(super) fn annotate(source: &str, model: Option<&str>) -> Result<String> {
+pub(super) fn annotate(
+    source: &str,
+    model: Option<&str>,
+    language: AnnotationLanguage,
+) -> Result<String> {
     let cwd = env::temp_dir().join(format!("ying-codex-{:016x}", fastrand::u64(..)));
     fs::create_dir(&cwd).map_err(|_| "无法创建 Codex 临时工作目录")?;
     let result = (|| {
@@ -367,7 +380,7 @@ pub(super) fn annotate(source: &str, model: Option<&str>) -> Result<String> {
             return Err("请在 App 设置中使用 ChatGPT 登录 Codex".into());
         }
         let output = run(
-            exec_command(exe, &cwd, model)?,
+            exec_command(exe, &cwd, model, language)?,
             Some(source),
             Duration::from_secs(300),
         )
@@ -421,7 +434,13 @@ mod tests {
             State::Broken
         );
         assert_eq!(login_state(true, b"unknown", b""), State::Broken);
-        let cmd = exec_command(Path::new("codex"), Path::new("."), None).unwrap();
+        let cmd = exec_command(
+            Path::new("codex"),
+            Path::new("."),
+            None,
+            AnnotationLanguage::Japanese,
+        )
+        .unwrap();
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
         assert!(!args.contains(&"--model"));
         assert_eq!(args.first(), Some(&"exec"));
@@ -441,16 +460,34 @@ mod tests {
     }
 
     #[test]
+    fn selects_only_the_requested_annotation_prompt() {
+        for (code, example) in [("ja", "きゃ(kya)"), ("ko", "한(han)국(gu)어(geo)")] {
+            let language = serde_json::from_value(serde_json::json!(code)).unwrap();
+            let cmd = exec_command(Path::new("codex"), Path::new("."), None, language).unwrap();
+            let prompt = cmd.get_args().last().unwrap().to_str().unwrap();
+            assert!(prompt.contains(example));
+        }
+        assert!(serde_json::from_str::<AnnotationLanguage>(r#""other""#).is_err());
+    }
+
+    #[test]
     fn offers_only_visible_models_and_passes_selection_as_one_argument() {
         let catalog = br#"{"models":[{"visibility":"list","slug":"gpt-example.1"},
             {"visibility":"hide","slug":"hidden"},{"visibility":"list","slug":"gpt-example.1"},
             {"visibility":"list","slug":"--help"}]}"#;
         assert_eq!(model_ids(catalog), vec!["gpt-example.1"]);
         assert!(model_ids(b"bad cache").is_empty());
-        let build = |model: &str| exec_command(Path::new("codex"), Path::new("."), Some(model));
+        let build = |model: &str| {
+            exec_command(
+                Path::new("codex"),
+                Path::new("."),
+                Some(model),
+                AnnotationLanguage::Japanese,
+            )
+        };
         let cmd = build("gpt-example.1").unwrap();
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
-        assert!(args.ends_with(&["--model", "gpt-example.1", PROMPT]));
+        assert!(args.ends_with(&["--model", "gpt-example.1", JAPANESE_PROMPT]));
         for invalid in [
             "",
             "--help",

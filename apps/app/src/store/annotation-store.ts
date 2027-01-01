@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { validateAnnotation } from '@/lib/annotation'
+import { validateAnnotation, type AnnotationLanguage } from '@/lib/annotation'
 import { localAudio, type CodexStatus } from '@/lib/local-audio'
 
 export const useAnnotationSettings = create(
@@ -32,24 +32,29 @@ export async function checkCodex(login = false) {
   }
 }
 
-export const useAnnotationJobs = create<ReadonlySet<number>>(() => new Set())
+export const useAnnotationJobs = create<ReadonlyMap<number, AnnotationLanguage>>(() => new Map())
 
-export async function annotateSong(audioId: number, confirmOverwrite: (filename: string) => Promise<boolean>) {
+export async function annotateSong(
+  audioId: number,
+  language: AnnotationLanguage,
+  confirmOverwrite: (filename: string) => Promise<boolean>
+) {
   if (useAnnotationJobs.getState().has(audioId)) return
-  useAnnotationJobs.setState(new Set(useAnnotationJobs.getState()).add(audioId), true)
+  useAnnotationJobs.setState(new Map(useAnnotationJobs.getState()).set(audioId, language), true)
   try {
     const { filename, version } = await localAudio.annotationTarget(audioId)
     if (version !== null && !(await confirmOverwrite(filename))) return
     const { source, content } = await localAudio.generateAnnotation(
       audioId,
       version,
-      useAnnotationSettings.getState().model
+      useAnnotationSettings.getState().model,
+      language
     )
-    validateAnnotation(source, content)
+    validateAnnotation(source, content, language)
     await localAudio.saveAnnotation(audioId, source, content, version)
     return filename
   } finally {
-    const jobs = new Set(useAnnotationJobs.getState())
+    const jobs = new Map(useAnnotationJobs.getState())
     jobs.delete(audioId)
     useAnnotationJobs.setState(jobs, true)
   }
