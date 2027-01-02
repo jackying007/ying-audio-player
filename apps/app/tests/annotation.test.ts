@@ -167,6 +167,17 @@ test('Korean annotation replaces a confirmed sidecar only after validation and s
   expect(useAnnotationJobs.getState().size).toBe(0)
 })
 
+test('the Japanese prompt preserves okurigana outside kanji readings', async () => {
+  const prompt = await Bun.file(
+    new URL('../src-tauri/src/local_audio/annotation/japanese-prompt.txt', import.meta.url)
+  ).text()
+  const [, source, content] = prompt.split(/示例(?:输入|输出)\r?\n/)
+  expect(content).toContain('激(は(ha)げ(ge))し(si)く(ku)')
+  validateAnnotation(source, content, 'ja')
+  const missingKana = content.replace('激(は(ha)げ(ge))し(si)', '激(は(ha)げ(ge)し(si))')
+  expect(() => validateAnnotation(source, missingKana, 'ja')).toThrow('与原文不符')
+})
+
 test('the Korean Codex prompt demonstrates a complete, valid annotation', async () => {
   const prompt = await Bun.file(
     new URL('../src-tauri/src/local_audio/annotation/korean-prompt.txt', import.meta.url)

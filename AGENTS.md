@@ -85,11 +85,11 @@ Tauri 自动启动 Vite 并打开窗口。Vite 固定使用 `http://localhost:14
 1. 在「App 设置 → 罗马音标注 → 标注工具」点击 Codex 或 DeepSeek Harness 标签页切换工具，默认使用 Codex。日语和韩语共用工具和模型，两个工具各自记住上次选择的模型，旧版已保存的型号仍在列表中时继续使用，否则使用对应工具的默认模型。切换工具或模型只影响下一次标注。无需配置音乐服务。未检测到工具或版本不兼容时，点击「官方安装指南」安装或更新，再点「重新检测」。修改 PATH 后可能需要重启播放器。
 2. **Codex** 会搜索 PATH、Windows 和 macOS 的 Codex 桌面版及 macOS 的 `/Applications/ChatGPT.app`。已通过 ChatGPT 登录的用户可直接使用。点击「使用 ChatGPT 登录 Codex」由 `codex login` 打开浏览器并管理凭据，播放器通过 `codex login status` 复查。「标注模型」可选 Codex 默认模型或本机列表中的型号。列表优先取自本机模型缓存，缺失时使用 CLI 内置列表，选定的型号通过 `--model` 传给 CLI。
 3. **DeepSeek Harness** 请安装[官方桌面版](https://github.com/deepseek-ai/deepseek-harness)并在其中登录 DeepSeek 账号。播放器搜索 PATH 和常见安装目录里的 `dsh`，Windows 还会检查开始菜单快捷方式。设置页仅检测版本和非交互模式兼容性，不调用模型。「已安装」不代表已登录。默认使用 `deepseek-flash`，可切换至 `deepseek-v4-pro`，实际可用性以账号为准。登录失效时回到 Harness 登录，模型不可用时更换型号。不会使用 API Key 或自动切换工具。标注使用低推理强度。Harness 在响应流连续 5 分钟无数据时中止请求，播放器对整个标注进程另设 15 分钟上限。超时不覆盖已有歌词。
-4. 在 Windows、macOS 或 Linux 右键单首本地歌曲，选择「日语罗马音标注」或「韩语罗马音标注」。同一首歌一次只能运行一个标注任务。两种语言共用一份 `原名.ps.lrc`，已有文件时先确认覆盖。确认后从原始 `.lrc` 重新生成，成功后替换整份标注，包括其他语言和手工标注。播放器在独立临时目录运行 `codex exec` 或 `dsh --profile headless`，经标准输入把完整 UTF-8 LRC（含译文和元数据）交给所选工具发送给模型，使用对应账号额度。Harness 通过临时配置使用桌面登录，禁用工具和搜索，播放器不读取密钥。提示词位于 `apps/app/src-tauri/src/local_audio/annotation/` 下，日语使用 `prompt.txt`，韩语使用 `korean-prompt.txt`。
+4. 在 Windows、macOS 或 Linux 右键单首本地歌曲，选择「日语罗马音标注」或「韩语罗马音标注」。同一首歌一次只能运行一个标注任务。两种语言共用一份 `原名.ps.lrc`，已有文件时先确认覆盖。确认后从原始 `.lrc` 重新生成，成功后替换整份标注，包括其他语言和手工标注。播放器在独立临时目录运行 `codex exec` 或 `dsh --profile headless`，经标准输入把完整 UTF-8 LRC（含译文和元数据）交给所选工具发送给模型，使用对应账号额度。Harness 通过临时配置使用桌面登录，禁用工具和搜索，播放器不读取密钥。提示词位于 `apps/app/src-tauri/src/local_audio/annotation/` 下，日语使用 `japanese-prompt.txt`，韩语使用 `korean-prompt.txt`。
 5. AI 直接返回整份歌词，日语汉字优先逐字标注，特殊词整词标注。韩语只标注韩文音节，根据上下文处理连音、鼻音化、紧音化等音变，逐音节添加小写罗马音，例如 `한(han)국(gu)어(geo)`。其他语言和数字保留原文。韩语为单层标注，在「音标」和「纯音标」中读音相同。模型仅根据文本推断读音，可能与歌手的唱法不同。
 6. 前端检查时间标签、原文和标注结构后，在原目录另存为 `原名.ps.lrc`。保留原歌词，保存成功后更新本地索引和歌词显示。下次手动同步时上传标注。模型可能误判读音或语种。没有可标注的目标语言、输出截断、校验失败、文件变化或目标与另一首 MP3 的歌词冲突时停止，不自动重试。
 
-在 `apps/app/src-tauri` 执行 `cargo test annotation::harness` 测试模拟进程。安装 Harness 后可运行 `cargo test local_harness_without_credentials -- --ignored`，使用临时空凭据测试发现、登录提示和目录清理，不使用真实账号。
+在 `apps/app/src-tauri` 执行 `cargo test annotation::dsh` 测试模拟进程。安装 Harness 后可运行 `cargo test local_harness_without_credentials -- --ignored`，使用临时空凭据测试发现、登录提示和目录清理，不使用真实账号。
 
 Windows、macOS 和 Linux 桌面应用中，右键单击本地歌曲行，选择「打开文件所在位置」，系统文件管理器会打开所在文件夹并尽量选中该 MP3。按 Esc 或点击菜单外部可关闭菜单。文件移动或删除后请刷新本地列表。
 

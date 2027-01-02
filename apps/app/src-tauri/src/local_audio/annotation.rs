@@ -1,6 +1,6 @@
 use super::{database_path, indexed_file, open_database, Result};
 mod codex;
-mod harness;
+mod dsh;
 mod process;
 use serde::Serialize;
 use std::{
@@ -11,8 +11,8 @@ use std::{
 };
 
 #[tauri::command]
-pub(super) async fn harness_status() -> Result<harness::Status> {
-    tauri::async_runtime::spawn_blocking(harness::status)
+pub(super) async fn harness_status() -> Result<dsh::Status> {
+    tauri::async_runtime::spawn_blocking(dsh::status)
         .await
         .map_err(|_| "无法检测 DeepSeek Harness".to_owned())?
 }
@@ -128,7 +128,7 @@ pub(super) enum AnnotationLanguage {
     Korean,
 }
 
-const JAPANESE_PROMPT: &str = include_str!("annotation/prompt.txt");
+const JAPANESE_PROMPT: &str = include_str!("annotation/japanese-prompt.txt");
 const KOREAN_PROMPT: &str = include_str!("annotation/korean-prompt.txt");
 
 impl AnnotationLanguage {
@@ -174,7 +174,7 @@ pub(super) async fn generate_annotation(
         }
         let content = match provider {
             AnnotationProvider::Codex => codex::annotate(&source, model.as_deref(), language),
-            AnnotationProvider::Deepseek => harness::annotate(&source, model.as_deref(), language),
+            AnnotationProvider::Deepseek => dsh::annotate(&source, model.as_deref(), language),
         }?;
         Ok(GeneratedAnnotation { source, content })
     })
