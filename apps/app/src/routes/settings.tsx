@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { createFileRoute } from '@tanstack/react-router'
 import { isTauri } from '@tauri-apps/api/core'
 import { isMobile } from '@/lib/platform'
-import { CodexSettings } from './-settings/codex-settings'
+import { AnnotationSettings } from './-settings/codex-settings'
 import { UpdateSettings } from './-settings/update-settings'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -68,7 +68,7 @@ function SettingsPage() {
         <p className="text-sm text-muted-foreground">地址和密钥保存在当前设备。密钥需与服务端 API_TOKEN 一致。</p>
         <Button type="submit">保存音乐服务设置</Button>
       </form>
-      {isTauri() && !isMobile && <CodexSettings />}
+      {isTauri() && !isMobile && <AnnotationSettings />}
       {isTauri() && <UpdateSettings />}
     </div>
   )

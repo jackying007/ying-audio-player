@@ -1,5 +1,7 @@
 use super::{database_path, indexed_file, open_database, Result};
 mod codex;
+mod harness;
+mod process;
 use serde::Serialize;
 use std::{
     fs::{self, File},
@@ -7,6 +9,13 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
+
+#[tauri::command]
+pub(super) async fn harness_status() -> Result<harness::Status> {
+    tauri::async_runtime::spawn_blocking(harness::status)
+        .await
+        .map_err(|_| "无法检测 DeepSeek Harness".to_owned())?
+}
 
 #[tauri::command]
 pub(super) async fn codex_status() -> Result<codex::Status> {
@@ -119,11 +128,31 @@ pub(super) enum AnnotationLanguage {
     Korean,
 }
 
+const JAPANESE_PROMPT: &str = include_str!("annotation/prompt.txt");
+const KOREAN_PROMPT: &str = include_str!("annotation/korean-prompt.txt");
+
+impl AnnotationLanguage {
+    fn prompt(self) -> &'static str {
+        match self {
+            Self::Japanese => JAPANESE_PROMPT,
+            Self::Korean => KOREAN_PROMPT,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum AnnotationProvider {
+    Codex,
+    Deepseek,
+}
+
 #[tauri::command]
 pub(super) async fn generate_annotation(
     app: tauri::AppHandle,
     audio_id: i64,
     version: Option<String>,
+    provider: AnnotationProvider,
     model: Option<String>,
     language: AnnotationLanguage,
 ) -> Result<GeneratedAnnotation> {
@@ -143,7 +172,10 @@ pub(super) async fn generate_annotation(
         if source.trim_start_matches('\u{feff}').trim().is_empty() {
             return Err("歌词文件为空".into());
         }
-        let content = codex::annotate(&source, model.as_deref(), language)?;
+        let content = match provider {
+            AnnotationProvider::Codex => codex::annotate(&source, model.as_deref(), language),
+            AnnotationProvider::Deepseek => harness::annotate(&source, model.as_deref(), language),
+        }?;
         Ok(GeneratedAnnotation { source, content })
     })
     .await

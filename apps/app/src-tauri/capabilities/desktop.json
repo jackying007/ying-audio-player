@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "local-audio:allow-codex-status",
+    "local-audio:allow-harness-status",
     "local-audio:allow-codex-login",
     "local-audio:allow-annotation-target",
     "local-audio:allow-generate-annotation",

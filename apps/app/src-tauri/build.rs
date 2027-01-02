@@ -22,6 +22,7 @@ fn main() {
                 "read_audio",
                 "read_lyrics",
                 "codex_status",
+                "harness_status",
                 "codex_login",
                 "annotation_target",
                 "generate_annotation",

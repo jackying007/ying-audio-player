@@ -12,7 +12,7 @@ import { annotationLanguages, type AnnotationLanguage } from '@/lib/annotation'
 import { isMobile } from '@/lib/platform'
 import { syncLocalFolder, useNetworkAudioStore } from '@/store/network-audio-store'
 import { useNetworkSettings } from '@/store/network-settings'
-import { annotateSong, useAnnotationJobs } from '@/store/annotation-store'
+import { annotateSong, providerNames, useAnnotationJobs, useAnnotationSettings } from '@/store/annotation-store'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useAudioStore } from '@/store/audio-store'
@@ -184,7 +184,8 @@ function LocalAudioMenu({ target, onClose }: { target: AudioMenuTarget; onClose:
 
   async function annotate(language: AnnotationLanguage) {
     const label = annotationLanguages[language]
-    const progress = toast.loading(`正在使用 Codex 为「${name}」标注${label}罗马音`)
+    const provider = useAnnotationSettings.getState().provider
+    const progress = toast.loading(`正在使用 ${providerNames[provider]} 为「${name}」标注${label}罗马音`)
     try {
       const filename = await annotateSong(id, language, file =>
         confirm(`「${file}」已存在。将从原歌词重新生成${label}罗马音，成功后覆盖整份标注，包括其他语言和手工标注。`, {
@@ -203,7 +204,7 @@ function LocalAudioMenu({ target, onClose }: { target: AudioMenuTarget; onClose:
       toast.error(`标注失败：${message}`, {
         id: progress,
         duration: 8000,
-        action: message.includes('Codex')
+        action: /Codex|DeepSeek/.test(message)
           ? { label: '打开设置', onClick: () => void navigate({ to: '/settings', hash: 'codex' }) }
           : undefined
       })

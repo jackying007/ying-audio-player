@@ -1,15 +1,11 @@
-use super::{AnnotationLanguage, Result};
+use super::{process::run, AnnotationLanguage, Result};
 use std::{
     env, fs,
-    io::{self, ErrorKind, Read, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-const JAPANESE_PROMPT: &str = include_str!("prompt.txt");
-const KOREAN_PROMPT: &str = include_str!("korean-prompt.txt");
 
 fn candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
@@ -81,52 +77,6 @@ fn desktop_cli(cwd: &Path) -> Option<PathBuf> {
             .trim_start_matches('\u{feff}'),
     );
     (output.status.success() && root.is_absolute()).then(|| root.join("app/resources/codex.exe"))
-}
-
-fn read_pipe(mut pipe: impl Read) -> io::Result<Vec<u8>> {
-    let mut data = Vec::new();
-    pipe.read_to_end(&mut data)?;
-    Ok(data)
-}
-
-// Drain both pipes while writing stdin so large lyrics and CLI diagnostics cannot deadlock.
-fn run(mut cmd: Command, input: Option<&str>, timeout: Duration) -> io::Result<Output> {
-    if input.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn()?;
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let out = thread::spawn(move || read_pipe(stdout));
-    let err = thread::spawn(move || read_pipe(stderr));
-    let writer = stdin.zip(input).map(|(mut pipe, text)| {
-        let text = text.to_owned();
-        thread::spawn(move || pipe.write_all(text.as_bytes()))
-    });
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < timeout => thread::sleep(Duration::from_millis(50)),
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(result.err().unwrap_or_else(|| ErrorKind::TimedOut.into()));
-            }
-        }
-    };
-    if let Some(writer) = writer {
-        let written = writer.join().map_err(|_| io::Error::other("stdin"))?;
-        if status.success() {
-            written?;
-        }
-    }
-    Ok(Output {
-        status,
-        stdout: out.join().map_err(|_| io::Error::other("stdout"))??,
-        stderr: err.join().map_err(|_| io::Error::other("stderr"))??,
-    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -256,24 +206,32 @@ fn model_ids(data: &[u8]) -> Vec<String> {
     ids
 }
 
+fn listed_model<'a>(id: &'a str, models: &[String]) -> Option<&'a str> {
+    models.iter().any(|item| item == id).then_some(id)
+}
+
+fn available_models(exe: &Path, cwd: &Path) -> Vec<String> {
+    // Prefer the last account catalog. Do not trigger a network refresh from Settings.
+    let home = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|dir| dir.join(".codex")));
+    if let Some(data) = home.and_then(|dir| fs::read(dir.join("models_cache.json")).ok()) {
+        let models = model_ids(&data);
+        if !models.is_empty() {
+            return models;
+        }
+    }
+    query(exe, cwd, &["debug", "models", "--bundled"])
+        .filter(|out| out.status.success())
+        .map(|out| model_ids(&out.stdout))
+        .unwrap_or_default()
+}
+
 pub(super) fn status() -> Status {
     let cwd = env::temp_dir();
     let mut status = find_cli(&cwd);
     if status.state == State::Ready {
-        // Prefer the last account catalog. Do not trigger a network refresh from Settings.
-        let home = env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|dir| dir.join(".codex")));
-        if let Some(data) = home.and_then(|dir| fs::read(dir.join("models_cache.json")).ok()) {
-            status.models = model_ids(&data);
-        }
-        if status.models.is_empty() {
-            if let Some(out) = query(&status.exe, &cwd, &["debug", "models", "--bundled"]) {
-                if out.status.success() {
-                    status.models = model_ids(&out.stdout);
-                }
-            }
-        }
+        status.models = available_models(&status.exe, &cwd);
     }
     status
 }
@@ -335,10 +293,7 @@ fn exec_command(
         }
         cmd.args(["--model", model]);
     }
-    cmd.arg(match language {
-        AnnotationLanguage::Japanese => JAPANESE_PROMPT,
-        AnnotationLanguage::Korean => KOREAN_PROMPT,
-    });
+    cmd.arg(language.prompt());
     Ok(cmd)
 }
 
@@ -379,6 +334,8 @@ pub(super) fn annotate(
         if cli.state != State::Ready {
             return Err("请在 App 设置中使用 ChatGPT 登录 Codex".into());
         }
+        // Annotations can start before Settings has loaded the catalog.
+        let model = model.and_then(|id| listed_model(id, &available_models(exe, &cwd)));
         let output = run(
             exec_command(exe, &cwd, model, language)?,
             Some(source),
@@ -407,7 +364,12 @@ pub(super) fn annotate(
 
 #[cfg(test)]
 mod tests {
+    use super::super::JAPANESE_PROMPT;
     use super::*;
+    use std::{
+        io::{self, Read},
+        thread,
+    };
 
     #[test]
     #[ignore = "requires a local Codex CLI signed in with ChatGPT"]
@@ -475,7 +437,14 @@ mod tests {
         let catalog = br#"{"models":[{"visibility":"list","slug":"gpt-example.1"},
             {"visibility":"hide","slug":"hidden"},{"visibility":"list","slug":"gpt-example.1"},
             {"visibility":"list","slug":"--help"}]}"#;
-        assert_eq!(model_ids(catalog), vec!["gpt-example.1"]);
+        let models = model_ids(catalog);
+        assert_eq!(models, vec!["gpt-example.1"]);
+        assert_eq!(
+            listed_model("gpt-example.1", &models),
+            Some("gpt-example.1")
+        );
+        assert_eq!(listed_model("old-custom", &models), None);
+        assert_eq!(listed_model("hidden", &models), None);
         assert!(model_ids(b"bad cache").is_empty());
         let build = |model: &str| {
             exec_command(

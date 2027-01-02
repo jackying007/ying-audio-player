@@ -20,6 +20,13 @@ export type LocalAudioInfo = AudioInfo & { filename: string }
 
 export type AnnotationTarget = { filename: string; version: string | null }
 
+export type AnnotationProvider = 'codex' | 'deepseek'
+
+export type HarnessStatus = {
+  state: 'missing' | 'broken' | 'incompatible' | 'installed'
+  version: string | null
+}
+
 export type CodexStatus = {
   state: 'missing' | 'broken' | 'incompatible' | 'signedOut' | 'ready'
   version: string | null
@@ -43,13 +50,21 @@ export const localAudio = {
       await invoke<ArrayBuffer | number[]>('plugin:local-audio|read_lyrics', { audioId, annotated: true })
     ),
   annotationTarget: (audioId: number) => invoke<AnnotationTarget>('plugin:local-audio|annotation_target', { audioId }),
+  harnessStatus: () => invoke<HarnessStatus>('plugin:local-audio|harness_status'),
   codexStatus: () => invoke<CodexStatus>('plugin:local-audio|codex_status'),
   codexLogin: () => invoke<void>('plugin:local-audio|codex_login'),
-  generateAnnotation: (audioId: number, version: string | null, model: string | null, language: AnnotationLanguage) =>
+  generateAnnotation: (
+    audioId: number,
+    version: string | null,
+    model: string | null,
+    language: AnnotationLanguage,
+    provider: AnnotationProvider
+  ) =>
     invoke<{ source: string; content: string }>('plugin:local-audio|generate_annotation', {
       audioId,
       version,
       model,
+      provider,
       language
     }),
   saveAnnotation: (audioId: number, source: string, content: string, version: string | null) =>

@@ -4,6 +4,8 @@ import { validateAnnotation } from '../src/lib/annotation'
 import {
   annotateSong,
   checkCodex,
+  checkHarness,
+  useHarnessStatus,
   useAnnotationJobs,
   useAnnotationSettings,
   useCodexStatus
@@ -17,6 +19,8 @@ const annotated = original.replace(input, output)
 
 afterEach(() => {
   mock.restore()
+  useAnnotationSettings.setState(useAnnotationSettings.getInitialState(), true)
+  useHarnessStatus.setState({}, true)
   useCodexStatus.setState({}, true)
 })
 
@@ -38,7 +42,7 @@ test('run Codex once for the selected song and save its entire output unchanged'
   expect(useAnnotationJobs.getState().size).toBe(0)
   expect(target).toHaveBeenCalledWith(42)
   expect(confirm).not.toHaveBeenCalled()
-  expect(generate.mock.calls).toEqual([[42, null, null, 'ja']])
+  expect(generate.mock.calls).toEqual([[42, null, null, 'ja', 'codex']])
   expect(save).toHaveBeenCalledWith(42, original, annotated, null)
 })
 
@@ -50,7 +54,7 @@ test('cancel before running Codex and pass the confirmed version on retry', asyn
   expect(generate).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
   await annotateSong(1, 'ja', confirm)
-  expect(generate).toHaveBeenCalledWith(1, 'v1', null, 'ja')
+  expect(generate).toHaveBeenCalledWith(1, 'v1', null, 'ja', 'codex')
   expect(save).toHaveBeenCalledWith(1, original, annotated, 'v1')
 })
 
@@ -64,8 +68,8 @@ test('apply a selected Codex model on the next run and allow resetting to the CL
   }
   await annotateSong(2, 'ja', confirm)
   expect(generate.mock.calls).toEqual([
-    [1, null, 'gpt-example', 'ja'],
-    [2, null, null, 'ja']
+    [1, null, 'gpt-example', 'ja', 'codex'],
+    [2, null, null, 'ja', 'codex']
   ])
 })
 
@@ -158,7 +162,7 @@ test('Korean annotation replaces a confirmed sidecar only after validation and s
   } finally {
     useAnnotationSettings.setState({ model: null })
   }
-  expect(generate).toHaveBeenLastCalledWith(4, 'old', 'shared', 'ko')
+  expect(generate).toHaveBeenLastCalledWith(4, 'old', 'shared', 'ko', 'codex')
   expect(save.mock.calls).toEqual([[4, source, content, 'old']])
   expect(useAnnotationJobs.getState().size).toBe(0)
 })
@@ -196,4 +200,60 @@ test('Korean readings cover each syllable without rewriting tags, translations o
   ]) {
     expect(() => validateAnnotation(source, invalid, 'ko')).toThrow()
   }
+})
+
+test('Harness detection only checks installation, without generating lyrics or starting login', async () => {
+  const status = spyOn(localAudio, 'harnessStatus').mockResolvedValue({ state: 'installed', version: '0.4.0-rc.2' })
+  const login = spyOn(localAudio, 'codexLogin')
+  const { generate } = setup()
+  await Promise.all([checkHarness(), checkHarness()])
+  expect(status).toHaveBeenCalledTimes(1)
+  expect(useHarnessStatus.getState().status?.state).toBe('installed')
+  expect(login).not.toHaveBeenCalled()
+  expect(generate).not.toHaveBeenCalled()
+  status.mockRejectedValueOnce(new Error('unavailable'))
+  await checkHarness()
+  expect(useHarnessStatus.getState().error).toContain('重新检测')
+  expect(useHarnessStatus.getState().status).toBeUndefined()
+})
+
+test('preserve the legacy Codex model and snapshot Harness settings before overwrite confirmation', async () => {
+  const { generate, confirm, save } = setup('old')
+  useAnnotationSettings.setState({ model: 'old-codex' })
+  expect(useAnnotationSettings.getState().provider).toBe('codex')
+  useAnnotationSettings.setState({ provider: 'deepseek', harnessModel: 'deepseek-v4-pro' })
+  const job = annotateSong(1, 'ja', confirm)
+  useAnnotationSettings.setState({ provider: 'codex' })
+  expect(await annotateSong(1, 'ko', confirm)).toBeUndefined()
+  await job
+  expect(generate).toHaveBeenCalledWith(1, 'old', 'deepseek-v4-pro', 'ja', 'deepseek')
+  expect(save).toHaveBeenCalledWith(1, original, annotated, 'old')
+  await annotateSong(2, 'ja', confirm)
+  expect(generate).toHaveBeenLastCalledWith(2, 'old', 'old-codex', 'ja', 'codex')
+  useAnnotationSettings.setState({ provider: 'deepseek' })
+  const source = '[00:01]한국어'
+  const content = '[00:01]한(han)국(gu)어(geo)'
+  generate.mockResolvedValueOnce({ source, content })
+  await annotateSong(2, 'ko', confirm)
+  expect(generate).toHaveBeenLastCalledWith(2, 'old', 'deepseek-v4-pro', 'ko', 'deepseek')
+  expect(save).toHaveBeenLastCalledWith(2, source, content, 'old')
+})
+
+test('failed or incomplete Harness runs never fall back to Codex or replace the sidecar', async () => {
+  const { generate, confirm, save } = setup('old')
+  useAnnotationSettings.setState({ provider: 'deepseek' })
+  generate.mockRejectedValueOnce(new Error('请登录 DeepSeek Harness'))
+  await expect(annotateSong(1, 'ja', confirm)).rejects.toThrow('登录')
+  generate.mockResolvedValueOnce({ source: original, content: '[00:01]incomplete' })
+  await expect(annotateSong(1, 'ja', confirm)).rejects.toThrow()
+  expect(generate.mock.calls).toEqual(Array(2).fill([1, 'old', 'deepseek-flash', 'ja', 'deepseek']))
+  expect(save).not.toHaveBeenCalled()
+  expect(useAnnotationJobs.getState().size).toBe(0)
+})
+
+test('an old unlisted Harness model falls back to Flash', async () => {
+  const { generate, confirm } = setup()
+  useAnnotationSettings.setState({ provider: 'deepseek', harnessModel: 'old-custom' })
+  await annotateSong(1, 'ja', confirm)
+  expect(generate).toHaveBeenCalledWith(1, null, 'deepseek-flash', 'ja', 'deepseek')
 })

@@ -48,6 +48,8 @@ pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             #[cfg(desktop)]
             annotation::codex_status,
             #[cfg(desktop)]
+            annotation::harness_status,
+            #[cfg(desktop)]
             annotation::codex_login,
             #[cfg(desktop)]
             annotation::annotation_target,

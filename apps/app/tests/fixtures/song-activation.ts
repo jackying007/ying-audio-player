@@ -18,10 +18,16 @@ mock.module('../../src/routes/-shared/audio-cover', () => ({ AudioCover: () => n
 const reveal = mock(async (_path: string) => {})
 const showError = mock((_message: string, _options?: { action?: { onClick: () => void } }) => {})
 const navigate = mock((_options: { to: string; hash: string }) => {})
+const loading = mock((_message: string) => {})
 mock.module('@tauri-apps/plugin-opener', () => ({ revealItemInDir: reveal }))
-mock.module('sonner', () => ({ toast: { error: showError, loading: mock(), success: mock() } }))
+mock.module('sonner', () => ({ toast: { error: showError, loading, success: mock() } }))
 const annotate = mock(async (_id: number, _language: string) => '另一首 歌.ps.lrc')
-mock.module('../../src/store/annotation-store', () => ({ annotateSong: annotate, useAnnotationJobs: () => undefined }))
+mock.module('../../src/store/annotation-store', () => ({
+  annotateSong: annotate,
+  useAnnotationJobs: () => undefined,
+  useAnnotationSettings: { getState: () => ({ provider: 'deepseek' }) },
+  providerNames: { deepseek: 'DeepSeek Harness' }
+}))
 
 const { AudioList } = await import('../../src/routes/-shared/audio-list')
 const song = { id: 1, link: 'song', name: '歌曲', durationMs: null, fileSize: null } as AudioInfo
@@ -132,6 +138,11 @@ if (platform === 'desktop') {
   await annotation.props.onSelect()
   showError.mock.calls[1][1]?.action?.onClick()
   assert.deepEqual(navigate.mock.calls, [[{ to: '/settings', hash: 'codex' }]])
+  assert.match(loading.mock.calls[0][0], /DeepSeek Harness/)
+  annotate.mockRejectedValueOnce('请在 DeepSeek Harness 中登录')
+  await korean.props.onSelect()
+  showError.mock.calls[2][1]?.action?.onClick()
+  assert.equal(navigate.mock.calls.length, 2)
   assert.deepEqual(played, [song])
   rows[2].props.onDoubleClick()
   assert.deepEqual(played, [song, other])
