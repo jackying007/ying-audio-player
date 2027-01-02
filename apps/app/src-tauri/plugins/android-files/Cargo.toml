@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-android-files"
-version = "0.4.0"
+version = "0.5.0"
 authors = [ "ying" ]
 description = ""
 edition = "2024"
